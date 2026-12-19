@@ -53,6 +53,7 @@ export class HUD {
     document.body.classList.toggle('playing', on);
     document.getElementById('hud').hidden = !on;
     document.getElementById('menu').hidden = on;
+    if (!on) document.body.classList.remove('ui-open');
   }
 
   syncChrome(game) {
@@ -61,6 +62,8 @@ export class HUD {
     document.getElementById('help').hidden = !game.helpOpen;
     document.getElementById('pause-screen').hidden = !game.paused;
     document.getElementById('fatal').hidden = game.mode !== 'dead';
+    const uiOpen = game.mapOpen || game.terminalOpen || game.helpOpen || game.paused;
+    document.body.classList.toggle('ui-open', uiOpen);
     document.getElementById('nose-readout').hidden = game.cameraMode !== 1 || game.mode !== 'fly';
     const mute = game.audio.muted ? 'AUDIO OFF' : 'AUDIO ON';
     document.querySelectorAll('[data-mute]').forEach((b) => { b.textContent = b.id ? mute : (game.audio.muted ? 'MUTED' : 'MUTE'); });
@@ -116,6 +119,13 @@ export class HUD {
     if (game.terminalOpen) this.liveTerminal(game);
     const hint = document.getElementById('hint');
     hint.hidden = game.missionTime > 14 || game.helpOpen;
+    const landBtn = document.getElementById('touch-land');
+    if (landBtn) {
+      const pad = game.sites.padUnder(ship.group.position.x, ship.group.position.z)
+        || game.sites.colonies.find((c) => Math.hypot(c.padX - ship.group.position.x, c.padZ - ship.group.position.z) < 42);
+      const near = Boolean(pad) && game.mode === 'fly' && !game.terminalOpen && (game.lastAgl < 48 || ship.landed);
+      landBtn.hidden = !near;
+    }
   }
 
   drawRadar(game) {

@@ -9,7 +9,7 @@ import { Combat } from './combat.js';
 import { BASE_BUY, BASE_SELL, METERS, PLAY_RADIUS, UPGRADE_COST } from './config.js';
 import { FX } from './particles.js';
 import { HUD } from './hud.js';
-import { Input } from './input.js';
+import { Input, prefersTouchUi } from './input.js';
 import { clamp } from './noise.js';
 import { num, peekSave, writeSave } from './save.js';
 import { Ship } from './ship.js';
@@ -87,6 +87,9 @@ export class Game {
     this.glCheck = 0;
     this.debugCtrl = null;
     this.debugMissile = false;
+    this.touchOverride = null;
+    this.touchHintOn = false;
+    this.touchHintFade = 0;
     this._fwd = new THREE.Vector3();
     this._camPos = new THREE.Vector3(0, 40, 80);
     this._look = new THREE.Vector3();
@@ -95,8 +98,10 @@ export class Game {
     this.audio = new AudioBus();
     this.input = new Input(canvas);
     this.input.canLock = () => this.mode === 'fly' && !this.terminalOpen && !this.mapOpen && !this.helpOpen && !this.paused;
+    this.input.onTouchUsed = () => this._fadeTouchHint();
     this.hud = new HUD(this);
     this._bindUi();
+    this._syncTouchUi();
     const existing = peekSave();
     if (existing) this.highScore = num(existing.highScore, 0);
     this._refreshMenu();
@@ -111,6 +116,11 @@ export class Game {
     document.getElementById('help-close').onclick = () => { this.helpOpen = false; };
     document.getElementById('map-close').onclick = () => { this.mapOpen = false; };
     document.getElementById('btn-resume').onclick = () => { this.paused = false; };
+    document.getElementById('btn-touch').onclick = () => {
+      const on = document.body.classList.contains('touch-ui');
+      this.touchOverride = !on;
+      this._syncTouchUi();
+    };
     document.querySelectorAll('[data-mute]').forEach((btn) => {
       btn.onclick = () => {
         this.audio.toggle();
@@ -172,6 +182,7 @@ export class Game {
     await frame();
     this._setupPost();
     window.addEventListener('resize', () => this._resize());
+    window.addEventListener('orientationchange', () => this._syncTouchUi());
     this.mode = 'menu';
     this.ready = true;
     document.getElementById('loader').hidden = true;
@@ -198,7 +209,8 @@ export class Game {
   _resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const coarse = matchMedia('(pointer: coarse)').matches;
+    this._syncTouchUi();
+    const coarse = document.body.classList.contains('touch-ui') || matchMedia('(pointer: coarse)').matches;
     const dpr = Math.min(window.devicePixelRatio || 1, coarse ? 1.15 : 1.5);
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
@@ -229,6 +241,10 @@ export class Game {
     const sim = this.mode === 'fly' && !this.paused && !this.mapOpen && !this.terminalOpen && !this.helpOpen;
     const decay = this.mode === 'fly' && !this.paused && !this.helpOpen;
     if (this.mode === 'fly' && !this.paused) this.missionTime += dt;
+    if (this.touchHintOn) {
+      this.touchHintFade -= dt;
+      if (this.touchHintFade <= 0) this._fadeTouchHint();
+    }
     const ctrl = sim && !this.ship.dead ? this._gather() : IDLE;
     const blockers = this.sites.colonies.map((c) => ({
       x: c.x, z: c.z, r: (c.radius || 12) * 0.92, top: c.groundY + (c.radius || 12),
@@ -327,7 +343,7 @@ export class Game {
     const strafe = (i.keys.has('KeyD') ? 1 : 0) - (i.keys.has('KeyA') ? 1 : 0) + dz(i.stickL.x);
     const yawKey = (i.keys.has('ArrowRight') ? 1 : 0) - (i.keys.has('ArrowLeft') ? 1 : 0);
     const pitchKey = (i.keys.has('ArrowDown') ? 1 : 0) - (i.keys.has('ArrowUp') ? 1 : 0);
-    const down = i.keys.has('ShiftLeft') || i.keys.has('ShiftRight') || i.touchHeld.has('down');
+    const down = i.keys.has('ShiftLeft') || i.keys.has('ShiftRight') || i.touchHeld.has('down') || i.touchHeld.has('land');
     const boost = i.keys.has('Space') || i.touchHeld.has('boost');
     const ctrl = {
       throttle: clamp(throttle, -1, 1),
@@ -336,7 +352,7 @@ export class Game {
       boost,
       lookX: i.mouseDX * 0.00225,
       lookY: i.mouseDY * 0.00165,
-      yawStick: clamp(yawKey + dz(i.stickR.x), -1, 1),
+      yawStick: clamp(yawKey + dz(i.stickR.x) + dz(i.stickL.x) * 0.72, -1, 1),
       pitchStick: clamp(pitchKey + dz(i.stickR.y), -1, 1),
       fire: i.fireHeld || i.keys.has('KeyF') || i.touchHeld.has('fire'),
       missile: i.pressed.has('KeyQ') || i.missileQueued || i.touchPressed.has('missile'),
@@ -878,7 +894,44 @@ export class Game {
     this.hud.radio('DROP COMMENCING — YOU HAVE THE BALL');
     if (worst) this.hud.radio(`PRIORITY — ${worst.name} — ${this.needText(worst)}`);
     this.hud.toast('HOVER LOCK ON');
+    this._showTouchHint();
     this.saveGame();
+  }
+
+  _touchUiWanted() {
+    if (this.touchOverride === true) return true;
+    if (this.touchOverride === false) return false;
+    return prefersTouchUi();
+  }
+
+  _syncTouchUi() {
+    const on = this._touchUiWanted();
+    document.body.classList.toggle('touch-ui', on);
+    const btn = document.getElementById('btn-touch');
+    if (btn) btn.textContent = on ? 'TOUCH' : 'KEYS';
+  }
+
+  _showTouchHint() {
+    const hint = document.getElementById('touch-hint');
+    if (!hint) return;
+    if (!document.body.classList.contains('touch-ui')) {
+      hint.hidden = true;
+      this.touchHintOn = false;
+      return;
+    }
+    hint.hidden = false;
+    hint.classList.remove('fade');
+    this.touchHintOn = true;
+    this.touchHintFade = 7.5;
+  }
+
+  _fadeTouchHint() {
+    const hint = document.getElementById('touch-hint');
+    if (!hint || hint.hidden) return;
+    hint.classList.add('fade');
+    this.touchHintOn = false;
+    clearTimeout(this._hintHideT);
+    this._hintHideT = setTimeout(() => { hint.hidden = true; }, 380);
   }
 
   resetMission() {
@@ -1074,6 +1127,10 @@ export class Game {
         camera: game.cameraMode,
         pos: game.ship.group.position.toArray(),
         yaw: game.ship.yaw,
+        speed: game.ship.velocity.length(),
+        vel: game.ship.velocity.toArray(),
+        stick: { x: game.input.stickL.x, y: game.input.stickL.y },
+        touchUi: document.body.classList.contains('touch-ui'),
         colonies: game.sites.colonies.map((c) => ({
           id: c.id, name: c.name, x: c.x, z: c.z, padX: c.padX, padZ: c.padZ,
           o2: c.o2, power: c.power, supplies: c.supplies, distress: c.distress,
