@@ -1,0 +1,1095 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { AudioBus } from './audio.js';
+import { Combat } from './combat.js';
+import { BASE_BUY, BASE_SELL, METERS, PLAY_RADIUS, UPGRADE_COST } from './config.js';
+import { FX } from './particles.js';
+import { HUD } from './hud.js';
+import { Input } from './input.js';
+import { clamp } from './noise.js';
+import { num, peekSave, writeSave } from './save.js';
+import { Ship } from './ship.js';
+import { Sites } from './sites.js';
+import { createSky, installEnvironment } from './sky.js';
+import { createTerrain } from './terrain.js';
+
+const VignetteShader = {
+  uniforms: { tDiffuse: { value: null }, uStrength: { value: 0.72 } },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uStrength;
+    varying vec2 vUv;
+    void main() {
+      vec4 color = texture2D(tDiffuse, vUv);
+      vec2 p = vUv * 2.0 - 1.0;
+      float v = smoothstep(0.45, 1.2, dot(p, p));
+      color.rgb *= mix(1.0, 1.0 - v * 0.62, uStrength);
+      gl_FragColor = color;
+    }
+  `,
+};
+
+const IDLE = {
+  throttle: 0, strafe: 0, vertical: 0, boost: false,
+  lookX: 0, lookY: 0, yawStick: 0, pitchStick: 0,
+  fire: false, missile: false, tractor: false,
+};
+
+export class Game {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.mode = 'boot';
+    this.ready = false;
+    this.halt = false;
+    this.paused = false;
+    this.mapOpen = false;
+    this.terminalOpen = false;
+    this.helpOpen = false;
+    this.time = 0;
+    this.missionTime = 0;
+    this.score = 0;
+    this.highScore = 0;
+    this.credits = 320;
+    this.cargo = { o2: 6, water: 2, he3: 0, ice: 0, meds: 2 };
+    this.upgrades = { thrusters: 0, armor: 0, shields: 0, weapons: 0, cargo: 0, tractor: 0 };
+    this.missiles = 8;
+    this.stats = { rescues: 0, revives: 0, kills: 0, salvage: 0, deliveries: 0 };
+    this.cameraMode = 0;
+    this.shake = 0;
+    this.heat = 0;
+    this.overheated = false;
+    this.fireCd = 0;
+    this.missileCd = 0;
+    this.lock = null;
+    this.waypointId = 'nyx';
+    this.prompt = '';
+    this.warning = '';
+    this.hitFlash = 0;
+    this.radioT = 6;
+    this.saveT = 12;
+    this.deathT = 0;
+    this.pendingPad = null;
+    this.pendingT = 0;
+    this.docked = null;
+    this.lastAgl = 20;
+    this.glErrors = [];
+    this.glCheck = 0;
+    this.debugCtrl = null;
+    this.debugMissile = false;
+    this._fwd = new THREE.Vector3();
+    this._camPos = new THREE.Vector3(0, 40, 80);
+    this._look = new THREE.Vector3();
+    this._desired = new THREE.Vector3();
+    this._nose = new THREE.Vector3(0, 1.22, -2.55);
+    this.audio = new AudioBus();
+    this.input = new Input(canvas);
+    this.input.canLock = () => this.mode === 'fly' && !this.terminalOpen && !this.mapOpen && !this.helpOpen && !this.paused;
+    this.hud = new HUD(this);
+    this._bindUi();
+    const existing = peekSave();
+    if (existing) this.highScore = num(existing.highScore, 0);
+    this._refreshMenu();
+  }
+
+  _bindUi() {
+    document.getElementById('btn-launch').onclick = () => this.startMission(false);
+    document.getElementById('btn-continue').onclick = () => this.startMission(true);
+    document.getElementById('btn-cam').onclick = () => this.cycleCamera();
+    document.getElementById('btn-map').onclick = () => this.toggleMap();
+    document.getElementById('btn-help').onclick = () => { this.helpOpen = !this.helpOpen; };
+    document.getElementById('help-close').onclick = () => { this.helpOpen = false; };
+    document.getElementById('map-close').onclick = () => { this.mapOpen = false; };
+    document.getElementById('btn-resume').onclick = () => { this.paused = false; };
+    document.querySelectorAll('[data-mute]').forEach((btn) => {
+      btn.onclick = () => {
+        this.audio.toggle();
+        this.hud.syncChrome(this);
+      };
+    });
+    window.addEventListener('pagehide', () => this.saveGame());
+  }
+
+  async boot() {
+    const status = (text) => { document.getElementById('loader-status').textContent = text; };
+    status('SCULPTING REGOLITH');
+    await frame();
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    this.terrain = createTerrain();
+    status('RAISING COLONY DOMES');
+    await frame();
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: false,
+      alpha: false,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setClearColor(0x000000, 1);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x000000);
+    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.2, 22000);
+    this.sky = createSky(this.scene);
+    try {
+      installEnvironment(this.renderer, this.scene);
+    } catch {
+      /* reflections are optional */
+    }
+    this.scene.add(this.terrain.abyss, this.terrain.mesh, this.terrain.rocks);
+    this.sites = new Sites(this.scene, this.terrain);
+    this.combat = new Combat(this.scene, this.sites.colonies);
+    for (const e of this.combat.enemies) {
+      e.y = this.terrain.heightAt(e.x, e.z) + (e.kind === 'drone' ? 16 : 9);
+      e.mesh.position.set(e.x, e.y, e.z);
+    }
+    this.fx = new FX(this.scene);
+    this.ship = new Ship();
+    this.ship.upgrades = this.upgrades;
+    this.ship.recompute(false);
+    this.scene.add(this.ship.group);
+    this.colonySnap = this.sites.colonies.map((c) => ({
+      id: c.id, o2: c.o2, power: c.power, supplies: c.supplies, stock: { ...c.stock },
+    }));
+    this.wreckSnap = this.sites.wrecks.map((w) => ({ id: w.id, ice: w.ice }));
+    this.placeShip(true);
+    status('CALIBRATING LENSES');
+    await frame();
+    this._setupPost();
+    window.addEventListener('resize', () => this._resize());
+    this.mode = 'menu';
+    this.ready = true;
+    document.getElementById('loader').hidden = true;
+    document.getElementById('menu').hidden = false;
+    this._refreshMenu();
+    this.clock = new THREE.Clock();
+    this._loop();
+  }
+
+  _setupPost() {
+    const size = new THREE.Vector2();
+    this.renderer.getSize(size);
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(size, 0.42, 0.5, 1.02);
+    this.bloom.threshold = 1.02;
+    this.bloom.strength = 0.42;
+    this.bloom.radius = 0.48;
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new ShaderPass(VignetteShader));
+    this.composer.addPass(new OutputPass());
+  }
+
+  _resize() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    const dpr = Math.min(window.devicePixelRatio || 1, coarse ? 1.15 : 1.5);
+    this.camera.aspect = w / Math.max(1, h);
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(w, h);
+  }
+
+  _loop() {
+    if (this.halt) return;
+    requestAnimationFrame(() => this._loop());
+    const dt = Math.min(0.05, this.clock.getDelta());
+    try {
+      this.tick(dt);
+    } catch (err) {
+      this.halt = true;
+      console.error(err);
+      const loader = document.getElementById('loader');
+      loader.hidden = false;
+      loader.textContent = err && err.stack ? err.stack : String(err);
+    }
+  }
+
+  tick(dt) {
+    this.time += dt;
+    this._hotkeys();
+    const sim = this.mode === 'fly' && !this.paused && !this.mapOpen && !this.terminalOpen && !this.helpOpen;
+    const decay = this.mode === 'fly' && !this.paused && !this.helpOpen;
+    if (this.mode === 'fly' && !this.paused) this.missionTime += dt;
+    const ctrl = sim && !this.ship.dead ? this._gather() : IDLE;
+    const blockers = this.sites.colonies.map((c) => ({
+      x: c.x, z: c.z, r: (c.radius || 12) * 0.92, top: c.groundY + (c.radius || 12),
+    }));
+    const flight = this.ship.update(dt, ctrl, this.terrain, blockers, sim && !this.ship.dead);
+    this.lastAgl = flight.agl;
+    if (sim) this._boundary(dt);
+    if (sim) this._landing(dt, flight);
+    if (sim) this._salvage(dt, ctrl);
+    if (sim) this._weapons(dt, ctrl);
+    this.combat.update(
+      dt,
+      this.ship,
+      this.terrain,
+      (killed, hit) => this._onKill(killed, hit),
+      (dmg, bolt) => this._onPlayerHit(dmg, bolt),
+      sim && this.mode !== 'dead',
+    );
+    for (const hit of this.combat.consumeExplosions()) {
+      this.fx.explode(hit, hit.scale);
+      this.shake = Math.min(1.2, this.shake + 0.45);
+      this.audio.explosion();
+    }
+    if (sim && flight.agl < 12 && (this.ship.engine > 0.45 || Math.hypot(this.ship.velocity.x, this.ship.velocity.z) > 8)) {
+      this.fx.dust(
+        this.ship.group.position.x,
+        this.terrain.heightAt(this.ship.group.position.x, this.ship.group.position.z),
+        this.ship.group.position.z,
+        this.ship.velocity.x,
+        this.ship.velocity.z,
+        this.ship.engine,
+      );
+    }
+    this.sites.update(dt, this.camera, decay && this.mode !== 'dead');
+    this.fx.update(dt);
+    if (this.mode === 'dead') {
+      this.deathT -= dt;
+      if (this.deathT <= 0) this._respawn();
+    }
+    this._camera(dt);
+    this.sky.update(this.camera, this.time);
+    this.sky.follow(this.ship.group.position);
+    this._prompts();
+    if (decay) this._radio(dt);
+    const speed = this.ship.velocity.length() * METERS;
+    this.audio.engine(this.mode === 'menu' ? 0.25 : this.ship.engine, speed);
+    this.audio.tick(this.mode === 'menu' || this.mode === 'fly' ? dt : 0);
+    if (this.hitFlash > 0) this.hitFlash -= dt;
+    if (this.score > this.highScore) this.highScore = this.score;
+    if (this.mode === 'fly') {
+      this.saveT -= dt;
+      if (this.saveT <= 0) {
+        this.saveT = 20;
+        this.saveGame();
+      }
+    }
+    this.hud.syncChrome(this);
+    if (this.mode !== 'boot') this.hud.update(this);
+    this.composer.render();
+    this.glCheck -= dt;
+    if (this.glCheck <= 0) {
+      this.glCheck = 1;
+      const gl = this.renderer.getContext();
+      const err = gl.getError();
+      if (err) this.glErrors.push(err);
+    }
+    this.input.consume();
+  }
+
+  _hotkeys() {
+    const pressed = this.input.pressed;
+    const touch = this.input.touchPressed;
+    if (pressed.has('KeyP')) this.paused = !this.paused;
+    if (pressed.has('KeyH') || pressed.has('F1')) this.helpOpen = !this.helpOpen;
+    if (pressed.has('Escape')) {
+      if (this.helpOpen) this.helpOpen = false;
+      else if (this.terminalOpen) this.terminalOpen = false;
+      else if (this.mapOpen) this.mapOpen = false;
+      else if (this.paused) this.paused = false;
+    }
+    if (this.terminalOpen && (pressed.has('Enter') || pressed.has('Space'))) this.launchFromPad();
+    if (this.mode !== 'fly' || this.terminalOpen) return;
+    if (pressed.has('KeyC') || touch.has('cam')) this.cycleCamera();
+    if (pressed.has('KeyM') || touch.has('map')) this.toggleMap();
+    if (pressed.has('KeyE') || touch.has('hover')) {
+      this.ship.hoverLock = !this.ship.hoverLock;
+      this.ship.captureHover = true;
+      this.hud.toast(this.ship.hoverLock ? 'HOVER LOCK' : 'HOVER RELEASED');
+    }
+  }
+
+  _gather() {
+    const i = this.input;
+    const dz = (v) => (Math.abs(v) < 0.14 ? 0 : v);
+    const throttle = (i.keys.has('KeyW') ? 1 : 0) - (i.keys.has('KeyS') ? 1 : 0) - dz(i.stickL.y);
+    const strafe = (i.keys.has('KeyD') ? 1 : 0) - (i.keys.has('KeyA') ? 1 : 0) + dz(i.stickL.x);
+    const yawKey = (i.keys.has('ArrowRight') ? 1 : 0) - (i.keys.has('ArrowLeft') ? 1 : 0);
+    const pitchKey = (i.keys.has('ArrowDown') ? 1 : 0) - (i.keys.has('ArrowUp') ? 1 : 0);
+    const down = i.keys.has('ShiftLeft') || i.keys.has('ShiftRight') || i.touchHeld.has('down');
+    const boost = i.keys.has('Space') || i.touchHeld.has('boost');
+    const ctrl = {
+      throttle: clamp(throttle, -1, 1),
+      strafe: clamp(strafe, -1, 1),
+      vertical: clamp((boost ? 1 : 0) + (down ? -1 : 0), -1, 1),
+      boost,
+      lookX: i.mouseDX * 0.00225,
+      lookY: i.mouseDY * 0.00165,
+      yawStick: clamp(yawKey + dz(i.stickR.x), -1, 1),
+      pitchStick: clamp(pitchKey + dz(i.stickR.y), -1, 1),
+      fire: i.fireHeld || i.keys.has('KeyF') || i.touchHeld.has('fire'),
+      missile: i.pressed.has('KeyQ') || i.missileQueued || i.touchPressed.has('missile'),
+      tractor: i.keys.has('KeyT') || i.touchHeld.has('tractor'),
+    };
+    if (this.debugCtrl) Object.assign(ctrl, this.debugCtrl);
+    if (this.debugMissile) {
+      ctrl.missile = true;
+      this.debugMissile = false;
+    }
+    return ctrl;
+  }
+
+  _boundary(dt) {
+    const p = this.ship.group.position;
+    if (Math.abs(p.x) > PLAY_RADIUS || Math.abs(p.z) > PLAY_RADIUS) {
+      this.ship.velocity.x += -Math.sign(p.x) * 28 * dt;
+      this.ship.velocity.z += -Math.sign(p.z) * 28 * dt;
+      this.warning = 'GRID LIMIT — TURN BACK';
+    }
+  }
+
+  _landing(dt, flight) {
+    const ship = this.ship;
+    const landedEdge = ship.landed && !ship.wasLanded;
+    ship.wasLanded = ship.landed;
+    if (landedEdge) {
+      this.audio.touchdown();
+      this.fx.dust(ship.group.position.x, flight.ground, ship.group.position.z, 0, 0, 1.4);
+      if (flight.impact > 18) this.shake = Math.min(1, flight.impact / 40);
+      const pad = this.sites.padUnder(ship.group.position.x, ship.group.position.z);
+      if (pad && flight.impact < 34) {
+        this.pendingPad = pad;
+        this.pendingT = 0.7;
+        this.hud.radio(`TOUCHDOWN — ${pad.name}`);
+      }
+    }
+    if (!ship.landed) {
+      this.pendingPad = null;
+      this.pendingT = 0;
+      if (this.terminalOpen) this.terminalOpen = false;
+      this.docked = null;
+    }
+    if (this.pendingT > 0) {
+      this.pendingT -= dt;
+      if (this.pendingT <= 0 && ship.landed && this.pendingPad) this.openTerminal(this.pendingPad);
+    }
+    if (ship.dead && this.mode !== 'dead') this._beginDeath();
+  }
+
+  _salvage(dt, ctrl) {
+    const ship = this.ship;
+    const range = 16 + this.upgrades.tractor * 7;
+    const wreck = this.sites.nearestWreck(ship.group.position.x, ship.group.position.z, range + 10);
+    const close = wreck && Math.hypot(wreck.x - ship.group.position.x, wreck.z - ship.group.position.z) <= range;
+    const pulling = close && (ctrl.tractor || ship.landed);
+    if (pulling) {
+      wreck.salvageTime += dt * (0.72 + this.upgrades.tractor * 0.08);
+      const from = this._desired.copy(ship.group.position);
+      from.y -= 0.4;
+      this.sites.setBeam(from, new THREE.Vector3(wreck.x, wreck.groundY + 1.2, wreck.z), !ship.landed);
+      if (wreck.salvageTime >= 1.65) this.collect(wreck);
+    } else {
+      this.sites.setBeam(ship.group.position, ship.group.position, false);
+      if (wreck && wreck.salvageTime > 0 && !wreck.salvaged) wreck.salvageTime = Math.max(0, wreck.salvageTime - dt);
+    }
+  }
+
+  collect(wreck) {
+    const space = this.cargoCap() - this.cargoUsed();
+    if (space <= 0) {
+      this.hud.toast('CARGO BAY FULL');
+      return;
+    }
+    const take = Math.min(space, wreck.ice);
+    this.cargo.ice += take;
+    wreck.ice -= take;
+    wreck.salvageTime = 0;
+    if (wreck.ice <= 0) wreck.salvaged = true;
+    this.score += 90 * take;
+    this.stats.salvage += take;
+    this.audio.salvage();
+    this.hud.toast(`SALVAGED ${take} ICE`);
+    this.hud.radio(`${wreck.name} — ${take} ICE CRYSTALS ABOARD`);
+    this.fx.explode(new THREE.Vector3(wreck.x, wreck.groundY + 1, wreck.z), 0.45, new THREE.Color(0.6, 1.8, 2.2));
+    this.saveGame();
+  }
+
+  _weapons(dt, ctrl) {
+    this.fireCd = Math.max(0, this.fireCd - dt);
+    this.missileCd = Math.max(0, this.missileCd - dt);
+    this.heat = Math.max(0, this.heat - dt * (this.overheated ? 0.32 : 0.2));
+    if (this.overheated && this.heat < 0.3) this.overheated = false;
+    this.ship.forward(this._fwd);
+    const next = this.combat.bestLock(this.ship, this._fwd);
+    if (next !== this.lock) {
+      this.lock = next;
+      if (next) this.audio.lock();
+    }
+    const interval = Math.max(0.09, 0.2 - this.upgrades.weapons * 0.016);
+    if (ctrl.fire && !this.overheated && this.fireCd <= 0) {
+      this.fireCd = interval;
+      this.heat = Math.min(1.3, this.heat + 0.075);
+      if (this.heat >= 1) this.overheated = true;
+      this.combat.firePlasma(this.ship, 8 + this.upgrades.weapons * 1.8);
+      this.audio.plasma();
+      this.shake = Math.min(0.6, this.shake + 0.045);
+    }
+    if (ctrl.missile && this.missileCd <= 0) {
+      if (this.missiles <= 0) this.hud.toast('MISSILE RACK EMPTY');
+      else {
+        this.missiles -= 1;
+        this.missileCd = 0.45;
+        this.combat.fireMissile(this.ship, this.lock, 36 + this.upgrades.weapons * 6);
+        this.audio.missile();
+      }
+    }
+  }
+
+  _onKill(killed, hit) {
+    if (killed) {
+      const pos = new THREE.Vector3(killed.x, killed.y, killed.z);
+      this.fx.explode(pos, killed.kind === 'raider' ? 1.5 : 1);
+      this.audio.explosion();
+      this.shake = Math.min(1.2, this.shake + 0.55);
+      const pts = killed.kind === 'raider' ? 260 : 120;
+      const pay = killed.kind === 'raider' ? 95 : 45;
+      this.score += pts;
+      this.credits += pay;
+      this.stats.kills += 1;
+      this.hud.toast(`${killed.id} DOWN  +${pts}`);
+      if (this.lock === killed) this.lock = null;
+      this.hitFlash = 0.12;
+    } else if (hit) {
+      this.fx.burst(new THREE.Vector3(hit.x, hit.y, hit.z), 6, 6, 0.25, 6, new THREE.Color(1.4, 1.8, 2));
+      this.hitFlash = 0.08;
+    }
+  }
+
+  _onPlayerHit(dmg, bolt) {
+    const dealt = this.ship.applyDamage(dmg);
+    if (!dealt) return;
+    this.audio.hit();
+    this.shake = Math.min(1, this.shake + 0.28);
+    this.fx.burst(new THREE.Vector3(bolt.x, bolt.y, bolt.z), 8, 7, 0.3, 7, new THREE.Color(1.5, 0.5, 0.3));
+    if (this.ship.dead) this._beginDeath();
+  }
+
+  _beginDeath() {
+    if (this.mode === 'dead') return;
+    this.mode = 'dead';
+    this.deathT = 2.5;
+    this.terminalOpen = false;
+    this.mapOpen = false;
+    this.fx.explode(this.ship.group.position.clone(), 1.8, new THREE.Color(2.6, 0.7, 0.3));
+    this.audio.explosion();
+    this.shake = 1.2;
+    this.hud.radio('HULL FAILURE — SAR BEACON LIT');
+  }
+
+  _respawn() {
+    this.ship.dead = false;
+    this.ship.hull = this.ship.hullMax * 0.48;
+    this.ship.shield = this.ship.shieldMax * 0.4;
+    this.ship.invuln = 2.8;
+    this.ship.velocity.set(0, 0, 0);
+    this.credits = Math.max(0, this.credits - Math.round(this.credits * 0.08));
+    this.score = Math.max(0, this.score - 80);
+    this.placeShip(true);
+    this.mode = 'fly';
+    this.hud.radio('BACKUP AVIONICS ONLINE — VESPER PAD');
+    this.hud.toast('SHIP RESTORED');
+  }
+
+  _prompts() {
+    if (this.mode !== 'fly' || this.terminalOpen) {
+      this.prompt = '';
+      if (!this.warning || this.warning.startsWith('GRID')) this.warning = '';
+      return;
+    }
+    const ship = this.ship;
+    const wreck = this.sites.nearestWreck(ship.group.position.x, ship.group.position.z, 28 + this.upgrades.tractor * 7);
+    const pad = this.sites.padUnder(ship.group.position.x, ship.group.position.z)
+      || this.sites.colonies.find((c) => Math.hypot(c.padX - ship.group.position.x, c.padZ - ship.group.position.z) < 28);
+    if (this.overheated) this.prompt = 'PLASMA OVERHEAT';
+    else if (wreck && !ship.landed) this.prompt = `HOLD T — TRACTOR ${wreck.name}`;
+    else if (wreck && ship.landed) this.prompt = `SALVAGING ${wreck.name}`;
+    else if (pad && !ship.landed && this.lastAgl < 28) this.prompt = `DESCEND — ${pad.name} PAD`;
+    else if (ship.landed && this.pendingPad) this.prompt = 'DOCKING CLAMPS';
+    else this.prompt = ship.hoverLock ? '' : 'HOVER OFF';
+    const worst = this.worstColony();
+    if (Math.abs(ship.group.position.x) > PLAY_RADIUS || Math.abs(ship.group.position.z) > PLAY_RADIUS) {
+      this.warning = 'GRID LIMIT — TURN BACK';
+    } else if (worst && Math.min(worst.o2, worst.power, worst.supplies) < 28) {
+      this.warning = `DISTRESS — ${worst.name}`;
+    } else this.warning = '';
+  }
+
+  _radio(dt) {
+    this.radioT -= dt;
+    if (this.radioT > 0) return;
+    const worst = this.worstColony();
+    if (worst && worst.distress > 0.6) {
+      this.hud.radio(`MAYDAY — ${worst.name} — ${this.needText(worst)}`);
+      this.audio.distress();
+      this.radioT = 18;
+    } else this.radioT = 6;
+  }
+
+  needText(c) {
+    const stats = [['O2', c.o2], ['POWER', c.power], ['SUPPLIES', c.supplies]];
+    stats.sort((a, b) => a[1] - b[1]);
+    return `${stats[0][0]} ${Math.round(stats[0][1])}%`;
+  }
+
+  worstColony() {
+    let best = null;
+    let vital = 101;
+    for (const c of this.sites.colonies) {
+      const v = Math.min(c.o2, c.power, c.supplies);
+      if (v < vital) {
+        vital = v;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  waypointColony() {
+    return this.sites.colonies.find((c) => c.id === this.waypointId) || null;
+  }
+
+  setWaypoint(id) {
+    this.waypointId = id;
+    const c = this.waypointColony();
+    if (c) this.hud.toast(`WAYPOINT ${c.name}`);
+  }
+
+  pickMap(x, z) {
+    let best = null;
+    let bestD = 180;
+    for (const c of this.sites.colonies) {
+      const d = Math.hypot(c.x - x, c.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    if (best) this.setWaypoint(best.id);
+  }
+
+  _camera(dt) {
+    const ship = this.ship;
+    const pos = ship.group.position;
+    ship.forward(this._fwd);
+    const boost = ship.engine > 1.05;
+    let fov = 64;
+    if (this.mode === 'menu' || this.mode === 'boot') {
+      const a = Math.sin(this.time * 0.18) * 0.1;
+      this._desired.set(
+        pos.x - this._fwd.x * 28 + Math.cos(a) * 4,
+        pos.y + 9,
+        pos.z - this._fwd.z * 28 + Math.sin(a) * 4,
+      );
+      this._look.copy(pos).addScaledVector(this._fwd, 18);
+      this._look.y += 2;
+      fov = 58;
+    } else if (this.cameraMode === 1) {
+      this._nose.set(0, 1.22, -2.55);
+      this.camera.position.copy(ship.group.localToWorld(this._nose));
+      this.camera.quaternion.copy(ship.group.quaternion);
+      fov = 76;
+      this._applyFov(fov, dt);
+      this._shake();
+      return;
+    } else if (this.cameraMode === 2) {
+      this._desired.copy(pos).addScaledVector(this._fwd, -24);
+      this._desired.y += 72;
+      this._look.copy(pos).addScaledVector(this._fwd, 8);
+      fov = 54;
+    } else {
+      this._desired.copy(pos).addScaledVector(this._fwd, -15.5);
+      this._desired.y += 4.4;
+      this._look.copy(pos).addScaledVector(this._fwd, 36);
+      this._look.y += 5.2;
+      fov = boost ? 74 : 62;
+    }
+    const ground = this.terrain.heightAt(this._desired.x, this._desired.z) + 2.4;
+    if (this._desired.y < ground) this._desired.y = ground;
+    const k = 1 - Math.exp(-3.4 * dt);
+    this._camPos.lerp(this._desired, this.mode === 'menu' ? 1 : k);
+    this.camera.position.copy(this._camPos);
+    this.camera.up.set(0, 1, 0);
+    this.camera.lookAt(this._look);
+    if (this.cameraMode === 0 && this.mode === 'fly') this.camera.rotateZ(ship.roll * 0.45);
+    this._applyFov(fov, dt);
+    this._shake();
+  }
+
+  snapCamera() {
+    for (let i = 0; i < 24; i++) this._camera(0.08);
+  }
+
+  _applyFov(fov, dt) {
+    this.camera.fov += (fov - this.camera.fov) * (1 - Math.exp(-5 * dt));
+    this.camera.updateProjectionMatrix();
+  }
+
+  _shake() {
+    if (this.shake <= 0) return;
+    this.camera.position.x += (Math.random() - 0.5) * this.shake * 0.7;
+    this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.45;
+    this.shake = Math.max(0, this.shake - 0.016 * 1.8);
+  }
+
+  cycleCamera() {
+    this.cameraMode = (this.cameraMode + 1) % 3;
+    this.hud.toast(['CHASE CAM', 'NOSE CAM', 'TACTICAL CAM'][this.cameraMode]);
+  }
+
+  toggleMap() {
+    if (this.terminalOpen) {
+      this.terminalOpen = false;
+      return;
+    }
+    if (this.ship.landed) {
+      const pad = this.sites.padUnder(this.ship.group.position.x, this.ship.group.position.z);
+      if (pad) {
+        this.openTerminal(pad);
+        return;
+      }
+    }
+    this.mapOpen = !this.mapOpen;
+    if (this.mapOpen) this.hud.renderMapList();
+  }
+
+  openTerminal(colony) {
+    this.docked = colony;
+    this.terminalOpen = true;
+    this.mapOpen = false;
+    document.getElementById('terminal').hidden = false;
+    this.hud.renderTerminal(this);
+    this.audio.ui();
+    this.saveGame();
+  }
+
+  launchFromPad() {
+    this.terminalOpen = false;
+    document.getElementById('terminal').hidden = true;
+    this.docked = null;
+    this.pendingPad = null;
+    this.ship.landed = false;
+    this.ship.wasLanded = false;
+    this.ship.hoverLock = true;
+    this.ship.captureHover = false;
+    this.ship.hoverAgl = 16;
+    this.ship.velocity.y = Math.max(this.ship.velocity.y, 9);
+    this.audio.ensure();
+  }
+
+  terminalAction(act, key) {
+    const c = this.docked;
+    if (act === 'close') {
+      this.terminalOpen = false;
+      return;
+    }
+    if (act === 'launch') {
+      this.launchFromPad();
+      return;
+    }
+    if (!c) return;
+    if (act === 'buy') this._buy(c, key);
+    else if (act === 'sell') this._sell(c, key);
+    else if (act === 'relief') this._relief(c, key);
+    else if (act === 'upgrade') this._upgrade(key);
+    else if (act === 'repair-hull') this._repair('hull');
+    else if (act === 'repair-shield') this._repair('shield');
+    else if (act === 'rearm') this._rearm();
+    if (this.terminalOpen) this.hud.renderTerminal(this);
+    this.audio.ui();
+    this.saveGame();
+  }
+
+  demand(colony, key) {
+    if (key === 'o2') return 1 + clamp((58 - colony.o2) / 26, 0, 2.4);
+    if (key === 'water') return 1 + clamp((52 - colony.supplies) / 36, 0, 1.6);
+    if (key === 'he3') return 1 + clamp((50 - colony.power) / 28, 0, 2.2);
+    if (key === 'meds') return 1 + clamp((48 - colony.supplies) / 30, 0, 1.8);
+    if (key === 'ice') return colony.variant === 1 || colony.variant === 4 ? 1.65 : 0.9;
+    return 1;
+  }
+
+  sellPrice(colony, key) {
+    return Math.round(BASE_SELL[key] * this.demand(colony, key));
+  }
+
+  buyPrice(colony, key) {
+    return Math.round(BASE_BUY[key] * (0.72 + this.demand(colony, key) * 0.5));
+  }
+
+  cargoUsed() {
+    return this.cargo.o2 + this.cargo.water + this.cargo.he3 + this.cargo.ice + this.cargo.meds;
+  }
+
+  cargoCap() {
+    return 16 + this.upgrades.cargo * 8;
+  }
+
+  missileMax() {
+    return 8 + this.upgrades.weapons * 2;
+  }
+
+  _buy(c, key) {
+    const price = this.buyPrice(c, key);
+    if ((c.stock[key] || 0) < 1) return this.hud.toast('OUT OF STOCK');
+    if (this.credits < price) return this.hud.toast('INSUFFICIENT CREDITS');
+    if (this.cargoUsed() + 1 > this.cargoCap()) return this.hud.toast('CARGO BAY FULL');
+    this.credits -= price;
+    c.stock[key] -= 1;
+    this.cargo[key] += 1;
+    this.hud.toast(`BOUGHT ${key.toUpperCase()}  -${price}`);
+  }
+
+  _sell(c, key) {
+    if (this.cargo[key] < 1) return this.hud.toast('NOT IN HOLD');
+    const price = this.sellPrice(c, key);
+    this.cargo[key] -= 1;
+    c.stock[key] = (c.stock[key] || 0) + 1;
+    this.credits += price;
+    this.score += 8;
+    this.hud.toast(`SOLD ${key.toUpperCase()}  +${price}`);
+  }
+
+  _relief(c, key) {
+    if (this.cargo[key] < 1) return this.hud.toast('NOT IN HOLD');
+    const table = {
+      o2: { o2: 14, power: 0, supplies: 2, score: 55, pay: 18 },
+      water: { o2: 4, power: 0, supplies: 11, score: 48, pay: 14 },
+      he3: { o2: 0, power: 16, supplies: 1, score: 70, pay: 26 },
+      ice: { o2: 0, power: 9, supplies: 2, score: 40, pay: 12 },
+      meds: { o2: 5, power: 1, supplies: 13, score: 64, pay: 20 },
+    }[key];
+    const before = Math.min(c.o2, c.power, c.supplies);
+    const failed = c.o2 <= 0 || c.power <= 0 || c.supplies <= 0;
+    this.cargo[key] -= 1;
+    c.o2 = clamp(c.o2 + table.o2, 0, 100);
+    c.power = clamp(c.power + table.power, 0, 100);
+    c.supplies = clamp(c.supplies + table.supplies, 0, 100);
+    this.credits += table.pay;
+    this.score += table.score;
+    this.stats.deliveries += 1;
+    const after = Math.min(c.o2, c.power, c.supplies);
+    if (failed && c.o2 > 12 && c.power > 12 && c.supplies > 12) {
+      this.score += 650;
+      this.stats.revives += 1;
+      this.hud.toast(`REVIVED ${c.name}  +650`);
+      this.audio.success();
+    } else if (before < 30 && after >= 55) {
+      this.score += 280;
+      this.credits += 160;
+      this.stats.rescues += 1;
+      this.hud.toast(`COLONY STABLE  +280`);
+      this.audio.success();
+    } else this.hud.toast(`RELIEF  +${table.score}`);
+  }
+
+  _upgrade(key) {
+    const lv = this.upgrades[key];
+    if (lv >= 5) return;
+    const cost = UPGRADE_COST[lv];
+    if (this.credits < cost) return this.hud.toast('INSUFFICIENT CREDITS');
+    this.credits -= cost;
+    this.upgrades[key] += 1;
+    this.ship.recompute(true);
+    this.hud.toast(`${key.toUpperCase()} MK ${this.upgrades[key]}`);
+    this.audio.success();
+  }
+
+  _repair(which) {
+    if (which === 'hull') {
+      const missing = Math.ceil(this.ship.hullMax - this.ship.hull);
+      const cost = missing * 2;
+      if (missing <= 0) return;
+      if (this.credits < cost) return this.hud.toast('INSUFFICIENT CREDITS');
+      this.credits -= cost;
+      this.ship.hull = this.ship.hullMax;
+      this.hud.toast(`HULL PATCHED  -${cost}`);
+    } else {
+      const missing = Math.ceil(this.ship.shieldMax - this.ship.shield);
+      const cost = missing;
+      if (missing <= 0) return;
+      if (this.credits < cost) return this.hud.toast('INSUFFICIENT CREDITS');
+      this.credits -= cost;
+      this.ship.shield = this.ship.shieldMax;
+      this.hud.toast(`SHIELD CHARGED  -${cost}`);
+    }
+  }
+
+  _rearm() {
+    const need = this.missileMax() - this.missiles;
+    if (need <= 0) return this.hud.toast('RACKS FULL');
+    const cost = need * 42;
+    if (this.credits < cost) return this.hud.toast('INSUFFICIENT CREDITS');
+    this.credits -= cost;
+    this.missiles += need;
+    this.hud.toast(`REARMED  -${cost}`);
+  }
+
+  placeShip(air) {
+    const hub = this.sites.colonies[0];
+    const y = hub.groundY + (air ? 22 : 2.4);
+    this.ship.group.position.set(hub.padX, y, hub.padZ);
+    this.ship.yaw = -0.69;
+    this.ship.pitch = 0;
+    this.ship.roll = 0;
+    this.ship.velocity.set(0, 0, 0);
+    this.ship.landed = !air;
+    this.ship.wasLanded = !air;
+    this.ship.hoverLock = true;
+    this.ship.hoverAgl = air ? 22 : 8;
+    this.ship.captureHover = false;
+    this.ship.group.rotation.order = 'YXZ';
+    this.ship.group.rotation.set(0, -this.ship.yaw, 0);
+  }
+
+  startMission(load) {
+    this.audio.ensure();
+    const save = load ? peekSave() : null;
+    if (save) this.applySave(save);
+    else this.resetMission();
+    const worst = this.worstColony();
+    if (worst) this.waypointId = worst.id;
+    this.mode = 'fly';
+    this.paused = false;
+    this.mapOpen = false;
+    this.terminalOpen = false;
+    this.helpOpen = false;
+    this.hud.setPlaying(true);
+    this.hud.radio('DROP COMMENCING — YOU HAVE THE BALL');
+    if (worst) this.hud.radio(`PRIORITY — ${worst.name} — ${this.needText(worst)}`);
+    this.hud.toast('HOVER LOCK ON');
+    this.saveGame();
+  }
+
+  resetMission() {
+    for (const snap of this.colonySnap) {
+      const c = this.sites.colonies.find((item) => item.id === snap.id);
+      c.o2 = snap.o2;
+      c.power = snap.power;
+      c.supplies = snap.supplies;
+      c.stock = { ...snap.stock };
+    }
+    for (const snap of this.wreckSnap) {
+      const w = this.sites.wrecks.find((item) => item.id === snap.id);
+      w.ice = snap.ice;
+      w.salvaged = false;
+      w.salvageTime = 0;
+      w.crystals.visible = true;
+    }
+    this.score = 0;
+    this.credits = 320;
+    this.cargo = { o2: 6, water: 2, he3: 0, ice: 0, meds: 2 };
+    for (const key of Object.keys(this.upgrades)) this.upgrades[key] = 0;
+    this.ship.recompute(false);
+    this.ship.hull = this.ship.hullMax;
+    this.ship.shield = this.ship.shieldMax;
+    this.ship.dead = false;
+    this.ship.invuln = 1.2;
+    this.missiles = 8;
+    this.heat = 0;
+    this.stats = { rescues: 0, revives: 0, kills: 0, salvage: 0, deliveries: 0 };
+    this.missionTime = 0;
+    this.placeShip(true);
+    for (const e of this.combat.enemies) {
+      e.alive = true;
+      e.hp = e.maxHp;
+      e.x = e.home[0];
+      e.z = e.home[1];
+      e.patrol[0] = e.home[0];
+      e.patrol[1] = e.home[1];
+      e.y = this.terrain.heightAt(e.x, e.z) + (e.kind === 'drone' ? 16 : 9);
+      e.mesh.visible = true;
+      e.mesh.position.set(e.x, e.y, e.z);
+    }
+  }
+
+  applySave(data) {
+    this.resetMission();
+    this.score = num(data.score, 0);
+    this.highScore = Math.max(this.highScore, num(data.highScore, 0));
+    this.credits = num(data.credits, this.credits);
+    this.missiles = num(data.missiles, this.missiles);
+    this.missionTime = num(data.missionTime, 0);
+    if (data.cargo) {
+      for (const key of Object.keys(this.cargo)) this.cargo[key] = num(data.cargo[key], this.cargo[key]);
+    }
+    if (data.upgrades) {
+      for (const key of Object.keys(this.upgrades)) this.upgrades[key] = clamp(num(data.upgrades[key], 0), 0, 5);
+    }
+    if (data.stats) Object.assign(this.stats, data.stats);
+    this.ship.recompute(false);
+    this.ship.hull = clamp(num(data.hull, this.ship.hullMax), 1, this.ship.hullMax);
+    this.ship.shield = clamp(num(data.shield, this.ship.shieldMax), 0, this.ship.shieldMax);
+    const elapsed = Math.min(480, Math.max(0, (Date.now() - (data.savedAt || Date.now())) / 1000));
+    if (data.colonies) {
+      for (const c of this.sites.colonies) {
+        const saved = data.colonies[c.id];
+        if (!saved) continue;
+        c.o2 = clamp(num(saved.o2, c.o2) - c.rates.o2 * elapsed, 0, 100);
+        c.power = clamp(num(saved.power, c.power) - c.rates.power * elapsed, 0, 100);
+        c.supplies = clamp(num(saved.supplies, c.supplies) - c.rates.supplies * elapsed, 0, 100);
+        if (saved.stock) c.stock = { ...c.stock, ...saved.stock };
+      }
+    }
+    if (data.wrecks) {
+      for (const w of this.sites.wrecks) {
+        const saved = data.wrecks[w.id];
+        if (!saved) continue;
+        w.ice = num(saved.ice, w.ice);
+        w.salvaged = Boolean(saved.salvaged) || w.ice <= 0;
+      }
+    }
+    if (Number.isFinite(data.x) && Number.isFinite(data.z)) {
+      const y = Number.isFinite(data.y) ? data.y : this.terrain.heightAt(data.x, data.z) + 20;
+      this.ship.group.position.set(data.x, y, data.z);
+      this.ship.yaw = num(data.yaw, this.ship.yaw);
+      this.ship.hoverAgl = clamp(y - this.terrain.heightAt(data.x, data.z), 8, 80);
+      this.ship.landed = false;
+    }
+    if (data.waypointId) this.waypointId = data.waypointId;
+  }
+
+  saveGame() {
+    if (!this.ready || this.mode === 'boot' || this.mode === 'menu') return;
+    const colonies = {};
+    for (const c of this.sites.colonies) {
+      colonies[c.id] = { o2: c.o2, power: c.power, supplies: c.supplies, stock: c.stock };
+    }
+    const wrecks = {};
+    for (const w of this.sites.wrecks) wrecks[w.id] = { ice: w.ice, salvaged: w.salvaged };
+    writeSave({
+      score: this.score,
+      highScore: this.highScore,
+      credits: this.credits,
+      cargo: this.cargo,
+      upgrades: this.upgrades,
+      missiles: this.missiles,
+      hull: this.ship.hull,
+      shield: this.ship.shield,
+      x: this.ship.group.position.x,
+      y: this.ship.group.position.y,
+      z: this.ship.group.position.z,
+      yaw: this.ship.yaw,
+      colonies,
+      wrecks,
+      stats: this.stats,
+      waypointId: this.waypointId,
+      missionTime: this.missionTime,
+    });
+  }
+
+  _refreshMenu() {
+    const save = peekSave();
+    const btn = document.getElementById('btn-continue');
+    btn.disabled = !save;
+    const hi = Math.max(this.highScore, save ? num(save.highScore, 0) : 0, save ? num(save.score, 0) : 0);
+    document.getElementById('menu-score').textContent = `HIGH SCORE ${String(hi).padStart(6, '0')}`;
+    this.hud.syncChrome(this);
+  }
+
+  api() {
+    const game = this;
+    return {
+      get ready() { return game.ready; },
+      launch: () => game.startMission(false),
+      setPose: (x, y, z, yaw = 0, pitch = 0) => {
+        game.mode = 'fly';
+        game.paused = false;
+        game.mapOpen = false;
+        game.terminalOpen = false;
+        game.helpOpen = false;
+        game.hud.setPlaying(true);
+        game.ship.dead = false;
+        game.ship.group.position.set(x, y, z);
+        game.ship.yaw = yaw;
+        game.ship.pitch = pitch;
+        game.ship.roll = 0;
+        game.ship.velocity.set(0, 0, 0);
+        game.ship.landed = false;
+        game.ship.wasLanded = false;
+        const g = game.terrain.heightAt(x, z);
+        game.ship.hoverLock = true;
+        game.ship.hoverAgl = Math.max(6, y - g);
+        game.ship.captureHover = false;
+        game.ship.group.rotation.order = 'YXZ';
+        game.ship.group.rotation.set(pitch, -yaw, 0);
+        game.snapCamera();
+      },
+      lookAt: (x, z) => {
+        const dx = x - game.ship.group.position.x;
+        const dz = z - game.ship.group.position.z;
+        const len = Math.hypot(dx, dz) || 1;
+        game.ship.yaw = Math.atan2(dx / len, -(dz / len));
+        game.ship.group.rotation.y = game.ship.yaw;
+        game.snapCamera();
+      },
+      setControls: (ctrl) => { game.debugCtrl = { ...(game.debugCtrl || {}), ...ctrl }; },
+      clearControls: () => { game.debugCtrl = null; },
+      snap: () => game.snapCamera(),
+      fire: (on) => { game.debugCtrl = { ...(game.debugCtrl || {}), fire: on }; },
+      missile: () => { game.debugMissile = true; },
+      cycleCamera: () => game.cycleCamera(),
+      openTerminal: () => {
+        const pad = game.sites.padUnder(game.ship.group.position.x, game.ship.group.position.z) || game.sites.colonies[0];
+        const ground = game.terrain.heightAt(pad.padX, pad.padZ);
+        game.mode = 'fly';
+        game.paused = false;
+        game.mapOpen = false;
+        game.helpOpen = false;
+        game.debugCtrl = { throttle: 0, boost: false, vertical: 0, strafe: 0, fire: false, missile: false };
+        game.hud.setPlaying(true);
+        game.ship.dead = false;
+        game.ship.velocity.set(0, 0, 0);
+        game.ship.group.position.set(pad.padX, ground + 2.35, pad.padZ);
+        game.ship.landed = true;
+        game.ship.wasLanded = true;
+        game.ship.hoverLock = true;
+        game.openTerminal(pad);
+        game.snapCamera();
+      },
+      state: () => ({
+        mode: game.mode,
+        score: game.score,
+        credits: game.credits,
+        camera: game.cameraMode,
+        pos: game.ship.group.position.toArray(),
+        yaw: game.ship.yaw,
+        colonies: game.sites.colonies.map((c) => ({
+          id: c.id, name: c.name, x: c.x, z: c.z, padX: c.padX, padZ: c.padZ,
+          o2: c.o2, power: c.power, supplies: c.supplies, distress: c.distress,
+        })),
+        enemies: game.combat.enemies.map((e) => ({
+          id: e.id, kind: e.kind, x: e.x, y: e.y, z: e.z, alive: e.alive, hp: e.hp,
+        })),
+        wrecks: game.sites.wrecks.map((w) => ({ id: w.id, name: w.name, x: w.x, z: w.z, ice: w.ice, salvaged: w.salvaged })),
+        earth: game.sky.earth.position.toArray(),
+        glErrors: game.glErrors.slice(),
+        terminal: game.terminalOpen,
+      }),
+    };
+  }
+}
+
+function frame() {
+  return new Promise((resolve) => requestAnimationFrame(resolve));
+}
