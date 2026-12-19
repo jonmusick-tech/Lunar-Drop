@@ -79,12 +79,22 @@ export class AudioBus {
     if (ctx.state === 'suspended') ctx.resume();
   }
 
+  unlock() {
+    this.ensure();
+    if (this.ctx && this.ctx.state === 'suspended') {
+      const resumed = this.ctx.resume();
+      if (resumed && typeof resumed.catch === 'function') resumed.catch(() => {});
+    }
+  }
+
   toggle() {
+    this.unlock();
     this.muted = !this.muted;
     localStorage.setItem(MUTE_KEY, this.muted ? '1' : '0');
     if (this.master && this.ctx) {
       this.master.gain.setTargetAtTime(this.muted ? 0 : 0.9, this.ctx.currentTime, 0.04);
     }
+    if (!this.muted) this.unlock();
     return this.muted;
   }
 

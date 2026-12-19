@@ -258,8 +258,8 @@ export class Combat {
     this._tmp.x += (target.vx || 0) * lead;
     this._tmp.z += (target.vz || 0) * lead;
     this._tmp.normalize();
-    const mag = this.combatMode ? Math.min(1, assist + 0.18) : assist;
-    this._aim.lerp(this._tmp, mag * 0.82).normalize();
+    const mag = this.combatMode ? Math.min(1, assist + 0.28) : assist;
+    this._aim.lerp(this._tmp, mag * (this.combatMode ? 0.94 : 0.82)).normalize();
     return this._aim;
   }
 
@@ -589,10 +589,17 @@ export class Combat {
     return hits;
   }
 
-  bestLock(ship, forward) {
+  bestLock(ship, forward, current = null) {
+    const range = this.lockRange + ship.upgrades.weapons * 18;
+    if (this.combatMode && current && current.alive) {
+      const dx = current.x - ship.group.position.x;
+      const dy = current.y - ship.group.position.y;
+      const dz = current.z - ship.group.position.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist <= range * 1.35 && dist >= 1) return current;
+    }
     let best = null;
     let bestDot = this.lockDot;
-    const range = this.lockRange + ship.upgrades.weapons * 18;
     for (const e of this.enemies) {
       if (!e.alive) continue;
       const dx = e.x - ship.group.position.x;
