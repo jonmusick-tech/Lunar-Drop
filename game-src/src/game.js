@@ -102,8 +102,12 @@ export class Game {
     this._fwd = new THREE.Vector3();
     this._camPos = new THREE.Vector3(0, 40, 80);
     this._look = new THREE.Vector3();
+    this._lookSmooth = new THREE.Vector3();
     this._desired = new THREE.Vector3();
     this._nose = new THREE.Vector3(0, 1.22, -2.55);
+    this._heading = new THREE.Vector3(0, 0, -1);
+    this._snapCam = false;
+    this._lookReady = false;
     this.audio = new AudioBus();
     this.input = new Input(canvas);
     this.input.canLock = () => this.mode === 'fly' && !this.terminalOpen && !this.mapOpen && !this.helpOpen && !this.paused;
@@ -116,29 +120,72 @@ export class Game {
     this._refreshMenu();
   }
 
-  _bindUi() {
-    document.getElementById('btn-launch').onclick = () => this.startMission(false);
-    document.getElementById('btn-continue').onclick = () => this.startMission(true);
-    document.querySelectorAll('[data-diff]').forEach((btn) => {
-      btn.onclick = () => this.setDifficulty(btn.dataset.diff);
+  _bindTap(el, fn) {
+    if (!el) return;
+    let last = 0;
+    let lastPointer = 0;
+    const fire = (e) => {
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      const now = performance.now();
+      if (now - last < 450) return;
+      last = now;
+      fn(e);
+    };
+    el.addEventListener('pointerup', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      lastPointer = performance.now();
+      fire(e);
     });
-    document.getElementById('btn-combat').onclick = () => this.toggleCombat();
-    document.getElementById('btn-cam').onclick = () => this.cycleCamera();
-    document.getElementById('btn-map').onclick = () => this.toggleMap();
-    document.getElementById('btn-help').onclick = () => { this.helpOpen = !this.helpOpen; };
-    document.getElementById('help-close').onclick = () => { this.helpOpen = false; };
-    document.getElementById('map-close').onclick = () => { this.mapOpen = false; };
-    document.getElementById('btn-resume').onclick = () => { this.paused = false; };
-    document.getElementById('btn-touch').onclick = () => {
+    el.addEventListener('click', (e) => {
+      if (performance.now() - lastPointer < 700) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      fire(e);
+    });
+  }
+
+  _bindUi() {
+    this._bindTap(document.getElementById('btn-launch'), () => this.startMission(false));
+    this._bindTap(document.getElementById('btn-continue'), () => this.startMission(true));
+    document.querySelectorAll('[data-diff]').forEach((btn) => {
+      this._bindTap(btn, () => this.setDifficulty(btn.dataset.diff));
+    });
+    this._bindTap(document.getElementById('btn-combat'), () => this.toggleCombat());
+    this._bindTap(document.getElementById('btn-cam'), () => this.cycleCamera());
+    this._bindTap(document.getElementById('btn-map'), () => this.toggleMap());
+    this._bindTap(document.getElementById('btn-tilt'), () => this.toggleTilt());
+    this._bindTap(document.getElementById('btn-help'), () => {
+      this.helpOpen = !this.helpOpen;
+      this.hud.syncChrome(this);
+    });
+    this._bindTap(document.getElementById('help-close'), () => {
+      this.helpOpen = false;
+      this.hud.syncChrome(this);
+    });
+    this._bindTap(document.getElementById('map-close'), () => {
+      this.mapOpen = false;
+      this.hud.syncChrome(this);
+    });
+    this._bindTap(document.getElementById('btn-resume'), () => {
+      this.paused = false;
+      this.hud.syncChrome(this);
+    });
+    this._bindTap(document.getElementById('btn-touch'), () => {
       const on = document.body.classList.contains('touch-ui');
       this.touchOverride = !on;
       this._syncTouchUi();
-    };
+    });
     document.querySelectorAll('[data-mute]').forEach((btn) => {
-      btn.onclick = () => {
+      this._bindTap(btn, () => {
+        this.audio.unlock();
         this.audio.toggle();
         this.hud.syncChrome(this);
-      };
+      });
     });
     window.addEventListener('pagehide', () => this.saveGame());
   }
@@ -237,7 +284,7 @@ export class Game {
   _loop() {
     if (this.halt) return;
     requestAnimationFrame(() => this._loop());
-    const dt = Math.min(0.05, this.clock.getDelta());
+    const dt = Math.min(0.05, Math.max(0, this.clock.getDelta() || 0));
     try {
       this.tick(dt);
     } catch (err) {
@@ -251,6 +298,7 @@ export class Game {
 
   tick(dt) {
     this.time += dt;
+    this.input.updateTilt(dt);
     this._hotkeys();
     const sim = this.mode === 'fly' && !this.paused && !this.mapOpen && !this.terminalOpen && !this.helpOpen;
     const decay = this.mode === 'fly' && !this.paused && !this.helpOpen;
@@ -282,7 +330,7 @@ export class Game {
     );
     for (const hit of this.combat.consumeExplosions()) {
       this.fx.explode(hit, hit.scale);
-      this.shake = Math.min(1.2, this.shake + 0.45);
+      this.shake = Math.min(this.combatMode ? 0.16 : 1.2, this.shake + (this.combatMode ? 0.06 : 0.45));
       this.audio.explosion();
     }
     if (sim && flight.agl < 12 && (this.ship.engine > 0.45 || Math.hypot(this.ship.velocity.x, this.ship.velocity.z) > 8)) {
@@ -374,12 +422,12 @@ export class Game {
       boost,
       lookX: i.mouseDX * 0.00225,
       lookY: i.mouseDY * 0.00165,
-      yawStick: clamp(yawKey + dz(i.stickR.x) + dz(i.stickL.x) * 0.72, -1, 1),
-      pitchStick: clamp(pitchKey + dz(i.stickR.y), -1, 1),
+      yawStick: clamp(yawKey + dz(i.stickR.x) + dz(i.stickL.x) * 0.72 + (i.tiltYaw || 0), -1, 1),
+      pitchStick: clamp(pitchKey + dz(i.stickR.y) + (i.tiltPitch || 0), -1, 1),
       fire: i.fireHeld || i.keys.has('KeyF') || i.touchHeld.has('fire'),
       missile: i.pressed.has('KeyQ') || i.missileQueued || i.touchPressed.has('missile'),
       emp: i.pressed.has('KeyR'),
-      tractor: i.keys.has('KeyT') || i.touchHeld.has('tractor'),
+      tractor: i.keys.has('KeyT') || i.touchHeld.has('tractor') || i.tractorLatch,
     };
     if (this.debugCtrl) Object.assign(ctrl, this.debugCtrl);
     if (this.debugMissile) {
@@ -431,9 +479,10 @@ export class Game {
     const range = 16 + this.upgrades.tractor * 7;
     const wreck = this.sites.nearestWreck(ship.group.position.x, ship.group.position.z, range + 10);
     const close = wreck && Math.hypot(wreck.x - ship.group.position.x, wreck.z - ship.group.position.z) <= range;
+    if (this.input.tractorLatch && !close) this.input.tractorLatch = false;
     const pulling = close && (ctrl.tractor || ship.landed);
     if (pulling) {
-      wreck.salvageTime += dt * (0.72 + this.upgrades.tractor * 0.08);
+      wreck.salvageTime = (wreck.salvageTime || 0) + dt * (0.72 + this.upgrades.tractor * 0.08);
       const from = this._desired.copy(ship.group.position);
       from.y -= 0.4;
       this.sites.setBeam(from, new THREE.Vector3(wreck.x, wreck.groundY + 1.2, wreck.z), !ship.landed);
@@ -493,7 +542,7 @@ export class Game {
     if (this.overheated && this.heat < 0.3) this.overheated = false;
     this.ship.forward(this._fwd);
     this.combat.applyDifficulty(this.difficulty, this.combatMode);
-    const next = this.combat.bestLock(this.ship, this._fwd);
+    const next = this.combat.bestLock(this.ship, this._fwd, this.lock);
     if (next !== this.lock) {
       this.lock = next;
       if (next) this.audio.lock();
@@ -509,7 +558,7 @@ export class Game {
         if (this.heat >= 1) this.overheated = true;
         this.combat.firePulse(this.ship, spec.damage + this.upgrades.weapons * 0.8, this.lock);
         this.audio.plasma();
-        this.shake = Math.min(0.5, this.shake + 0.03);
+        this.shake = Math.min(this.combatMode ? 0.08 : 0.5, this.shake + (this.combatMode ? 0.006 : 0.03));
         this.ship.muzzle(0, this._desired);
         this.fx.muzzle(this._desired, this._fwd, new THREE.Color(1.4, 2.1, 2.6));
       } else if (spec.key === 'plasma' && !this.overheated && this.fireCd <= 0) {
@@ -518,7 +567,7 @@ export class Game {
         if (this.heat >= 1) this.overheated = true;
         this.combat.firePlasma(this.ship, spec.damage + this.upgrades.weapons * 2.2, this.lock);
         this.audio.plasma();
-        this.shake = Math.min(0.65, this.shake + 0.06);
+        this.shake = Math.min(this.combatMode ? 0.1 : 0.65, this.shake + (this.combatMode ? 0.01 : 0.06));
         this.ship.muzzle(0, this._desired);
         this.fx.muzzle(this._desired, this._fwd, new THREE.Color(0.5, 2.2, 3));
       } else if (spec.key === 'missile') {
@@ -553,7 +602,7 @@ export class Game {
     const hits = this.combat.fireEmp(this.ship, 20 + this.upgrades.weapons * 4, radius);
     this.fx.shockwave(this.ship.group.position.clone(), 0.7);
     this.audio.explosion();
-    this.shake = Math.min(1, this.shake + 0.4);
+    this.shake = Math.min(this.combatMode ? 0.16 : 1, this.shake + (this.combatMode ? 0.08 : 0.4));
     this.heat = Math.min(1.3, this.heat + 0.18);
     for (const e of hits) {
       if (e.hp <= 0 && e.alive) {
@@ -580,9 +629,49 @@ export class Game {
     }
   }
 
+  toggleTilt() {
+    if (this.input.tiltOn) {
+      this.input.setTilt(false);
+      this.hud.toast('TILT OFF');
+      this.hud.syncChrome(this);
+      return;
+    }
+    const DOE = window.DeviceOrientationEvent;
+    const start = () => {
+      this.input.setTilt(true).then((result) => {
+        if (!result || !result.ok) {
+          this.hud.toast('TILT SENSOR UNAVAILABLE');
+        } else {
+          this.hud.toast('TILT STEER ON — CALIBRATED');
+        }
+        this.hud.syncChrome(this);
+      });
+    };
+    if (DOE && typeof DOE.requestPermission === 'function') {
+      DOE.requestPermission().then((perm) => {
+        if (perm !== 'granted') {
+          this.hud.toast('TILT SENSOR UNAVAILABLE');
+          return;
+        }
+        start();
+      }).catch(() => this.hud.toast('TILT SENSOR UNAVAILABLE'));
+      return;
+    }
+    if (!DOE) {
+      this.hud.toast('TILT SENSOR UNAVAILABLE');
+      return;
+    }
+    start();
+  }
+
   toggleCombat() {
     if (this.mode !== 'fly' || this.terminalOpen) return;
     this.combatMode = !this.combatMode;
+    if (this.combatMode) {
+      this.ship.forward(this._fwd);
+      this.combat.applyDifficulty(this.difficulty, true);
+      this.lock = this.combat.bestLock(this.ship, this._fwd, this.lock);
+    }
     this.hud.toast(this.combatMode ? 'COMBAT MODE' : 'FLIGHT MODE');
     this.audio.ui();
   }
@@ -621,7 +710,7 @@ export class Game {
       const pos = new THREE.Vector3(killed.x, killed.y, killed.z);
       this.fx.explode(pos, killed.kind === 'raider' ? 1.5 : 1);
       this.audio.explosion();
-      this.shake = Math.min(1.2, this.shake + 0.55);
+      this.shake = Math.min(this.combatMode ? 0.18 : 1.2, this.shake + (this.combatMode ? 0.08 : 0.55));
       const pts = killed.kind === 'raider' ? 260 : 120;
       const pay = killed.kind === 'raider' ? 95 : 45;
       this.score += pts;
@@ -640,7 +729,7 @@ export class Game {
     const dealt = this.ship.applyDamage(dmg);
     if (!dealt) return;
     this.audio.hit();
-    this.shake = Math.min(1, this.shake + 0.28);
+    this.shake = Math.min(this.combatMode ? 0.14 : 1, this.shake + (this.combatMode ? 0.05 : 0.28));
     this.fx.burst(new THREE.Vector3(bolt.x, bolt.y, bolt.z), 8, 7, 0.3, 7, new THREE.Color(1.5, 0.5, 0.3));
     if (this.ship.dead) this._beginDeath();
   }
@@ -748,12 +837,50 @@ export class Game {
     if (best) this.setWaypoint(best.id);
   }
 
+  _yawHeading(out) {
+    const yaw = this.ship.yaw;
+    return out.set(Math.sin(yaw), 0, -Math.cos(yaw));
+  }
+
+  _clampLookPitch(from, to, maxPitch) {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const dz = to.z - from.z;
+    const horiz = Math.hypot(dx, dz);
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist < 0.001) {
+      to.copy(from).add(this._heading);
+      return;
+    }
+    const pitch = Math.atan2(dy, Math.max(0.001, horiz));
+    const clamped = clamp(pitch, -maxPitch, maxPitch);
+    if (Math.abs(clamped - pitch) < 1e-5 && horiz > 0.05) return;
+    const newHoriz = Math.cos(clamped) * dist;
+    if (horiz > 0.001) {
+      const scale = newHoriz / horiz;
+      to.x = from.x + dx * scale;
+      to.z = from.z + dz * scale;
+    } else {
+      this._yawHeading(this._heading);
+      to.x = from.x + this._heading.x * newHoriz;
+      to.z = from.z + this._heading.z * newHoriz;
+    }
+    to.y = from.y + Math.sin(clamped) * dist;
+  }
+
+  _finiteVec(v) {
+    return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+  }
+
   _camera(dt) {
+    dt = Math.min(0.05, Math.max(0, dt || 0));
     const ship = this.ship;
     const pos = ship.group.position;
     ship.forward(this._fwd);
+    this._yawHeading(this._heading);
     const boost = ship.engine > 1.05;
     let fov = 64;
+    const combatCam = this.combatMode && this.mode === 'fly' && this.cameraMode !== 1;
     if (this.mode === 'menu' || this.mode === 'boot') {
       const a = Math.sin(this.time * 0.18) * 0.1;
       this._desired.set(
@@ -770,19 +897,29 @@ export class Game {
       this.camera.quaternion.copy(ship.group.quaternion);
       fov = 76;
       this._applyFov(fov, dt);
-      this._shake();
+      this._shake(dt);
       return;
-    }     else if (this.combatMode && this.mode === 'fly') {
-      this._desired.copy(pos).addScaledVector(this._fwd, -16);
-      this._desired.y += 8.6;
-      this._look.copy(pos).addScaledVector(this._fwd, 28);
-      this._look.y += 2.2;
-      const tgt = this.lock && this.lock.alive ? this.lock : this.combat.nearestHostile(this.ship, 340);
+    } else if (combatCam) {
+      this._desired.set(
+        pos.x - this._heading.x * 16.5,
+        pos.y + 7.2,
+        pos.z - this._heading.z * 16.5,
+      );
+      this._look.set(
+        pos.x + this._heading.x * 26,
+        pos.y + 1.8,
+        pos.z + this._heading.z * 26,
+      );
+      const tgt = this.lock && this.lock.alive ? this.lock : null;
       if (tgt) {
-        this._nose.set(tgt.x + (tgt.vx || 0) * 0.28, tgt.y + 0.6, tgt.z + (tgt.vz || 0) * 0.28);
-        this._look.lerp(this._nose, 0.58);
+        this._nose.set(
+          tgt.x + (tgt.vx || 0) * 0.18,
+          tgt.y + 0.35,
+          tgt.z + (tgt.vz || 0) * 0.18,
+        );
+        this._look.lerp(this._nose, 0.28);
       }
-      fov = 70;
+      fov = 68;
     } else if (this.cameraMode === 2) {
       this._desired.copy(pos).addScaledVector(this._fwd, -24);
       this._desired.y += 72;
@@ -797,18 +934,30 @@ export class Game {
     }
     const ground = this.terrain.heightAt(this._desired.x, this._desired.z) + 2.4;
     if (this._desired.y < ground) this._desired.y = ground;
-    const k = 1 - Math.exp(-3.4 * dt);
-    this._camPos.lerp(this._desired, this.mode === 'menu' ? 1 : k);
+    const snap = this._snapCam || this.mode === 'menu' || !this._lookReady;
+    const posK = snap ? 1 : 1 - Math.exp(-(combatCam ? 4.6 : 3.4) * dt);
+    const lookK = snap ? 1 : 1 - Math.exp(-(combatCam ? 3.2 : 6.4) * dt);
+    this._camPos.lerp(this._desired, posK);
+    if (!this._finiteVec(this._lookSmooth) || snap) this._lookSmooth.copy(this._look);
+    else this._lookSmooth.lerp(this._look, lookK);
+    this._lookReady = true;
+    this._clampLookPitch(this._camPos, this._lookSmooth, combatCam ? 0.62 : 0.92);
+    if (!this._finiteVec(this._camPos) || !this._finiteVec(this._lookSmooth)) {
+      this._camPos.copy(this._desired);
+      this._lookSmooth.copy(this._look);
+    }
     this.camera.position.copy(this._camPos);
     this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(this._look);
-    if (this.cameraMode === 0 && this.mode === 'fly') this.camera.rotateZ(ship.roll * 0.45);
+    this.camera.lookAt(this._lookSmooth);
+    if (this.cameraMode === 0 && this.mode === 'fly' && !combatCam) this.camera.rotateZ(ship.roll * 0.45);
     this._applyFov(fov, dt);
-    this._shake();
+    this._shake(dt);
   }
 
   snapCamera() {
+    this._snapCam = true;
     for (let i = 0; i < 24; i++) this._camera(0.08);
+    this._snapCam = false;
   }
 
   _applyFov(fov, dt) {
@@ -816,11 +965,12 @@ export class Game {
     this.camera.updateProjectionMatrix();
   }
 
-  _shake() {
+  _shake(dt) {
     if (this.shake <= 0) return;
-    this.camera.position.x += (Math.random() - 0.5) * this.shake * 0.7;
-    this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.45;
-    this.shake = Math.max(0, this.shake - 0.016 * 1.8);
+    const amp = this.combatMode ? this.shake * 0.12 : this.shake;
+    this.camera.position.x += (Math.random() - 0.5) * amp * 0.28;
+    this.camera.position.y += (Math.random() - 0.5) * amp * 0.16;
+    this.shake = Math.max(0, this.shake - Math.max(0.001, dt) * 3.4);
   }
 
   cycleCamera() {
@@ -831,6 +981,7 @@ export class Game {
   toggleMap() {
     if (this.terminalOpen) {
       this.terminalOpen = false;
+      this.hud.syncChrome(this);
       return;
     }
     if (this.ship.landed) {
@@ -842,6 +993,7 @@ export class Game {
     }
     this.mapOpen = !this.mapOpen;
     if (this.mapOpen) this.hud.renderMapList();
+    this.hud.syncChrome(this);
   }
 
   openTerminal(colony) {
@@ -1250,8 +1402,9 @@ export class Game {
       launch: () => game.startMission(false),
       setDifficulty: (id) => game.setDifficulty(id),
       combat: (on) => {
-        if (typeof on === 'boolean') game.combatMode = on;
-        else game.toggleCombat();
+        if (typeof on === 'boolean') {
+          if (game.combatMode !== on) game.toggleCombat();
+        } else game.toggleCombat();
       },
       weapon: (n) => game.selectWeapon(n),
       setPose: (x, y, z, yaw = 0, pitch = 0) => {
@@ -1319,7 +1472,6 @@ export class Game {
         speed: game.ship.velocity.length(),
         vel: game.ship.velocity.toArray(),
         stick: { x: game.input.stickL.x, y: game.input.stickL.y },
-        touchUi: document.body.classList.contains('touch-ui'),
         colonies: game.sites.colonies.map((c) => ({
           id: c.id, name: c.name, x: c.x, z: c.z, padX: c.padX, padZ: c.padZ,
           o2: c.o2, power: c.power, supplies: c.supplies, distress: c.distress,
@@ -1330,9 +1482,20 @@ export class Game {
         difficulty: game.difficultyId,
         combatMode: game.combatMode,
         weapon: game.weapon,
+        lockId: game.lock && game.lock.alive ? game.lock.id : null,
+        cam: game.camera.position.toArray(),
+        camQuat: game.camera.quaternion.toArray(),
+        look: game._lookSmooth.toArray(),
         wrecks: game.sites.wrecks.filter((w) => w.active !== false).map((w) => ({
           id: w.id, name: w.name, kind: w.kind, x: w.x, z: w.z, ice: w.ice, loot: w.loot, salvaged: w.salvaged,
+          salvageTime: w.salvageTime || 0,
         })),
+        tractorLatch: game.input.tractorLatch,
+        tiltOn: game.input.tiltOn,
+        mapOpen: game.mapOpen,
+        touchUi: document.body.classList.contains('touch-ui'),
+        audioMuted: game.audio.muted,
+        audioState: game.audio.ctx ? game.audio.ctx.state : 'none',
         earth: game.sky.earth.position.toArray(),
         glErrors: game.glErrors.slice(),
         terminal: game.terminalOpen,

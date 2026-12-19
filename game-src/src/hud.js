@@ -74,7 +74,11 @@ export class HUD {
     if (weaponBar && game.mode === 'fly') weaponBar.hidden = uiOpen;
     document.getElementById('nose-readout').hidden = game.cameraMode !== 1 || game.mode !== 'fly';
     const mute = game.audio.muted ? 'AUDIO OFF' : 'AUDIO ON';
-    document.querySelectorAll('[data-mute]').forEach((b) => { b.textContent = b.id ? mute : (game.audio.muted ? 'MUTED' : 'MUTE'); });
+    document.querySelectorAll('[data-mute]').forEach((b) => {
+      b.textContent = b.id === 'btn-mute' ? (game.audio.muted ? 'MUTED' : 'SOUND') : mute;
+    });
+    const tiltBtn = document.getElementById('btn-tilt');
+    if (tiltBtn) tiltBtn.classList.toggle('on', Boolean(game.input.tiltOn));
   }
 
   update(game) {
@@ -96,12 +100,10 @@ export class HUD {
       btn.classList.toggle('active', Number(btn.dataset.weapon) === game.weapon);
     });
     const combatBtn = document.getElementById('btn-combat');
-    const touchCombat = document.getElementById('touch-combat');
-    [combatBtn, touchCombat].forEach((btn) => {
-      if (!btn) return;
-      btn.classList.toggle('on', game.combatMode);
-      btn.classList.toggle('cue', game.combatCue && !game.combatMode);
-    });
+    if (combatBtn) {
+      combatBtn.classList.toggle('on', game.combatMode);
+      combatBtn.classList.toggle('cue', game.combatCue && !game.combatMode);
+    }
     document.getElementById('combat-banner').hidden = !game.combatMode || game.mode !== 'fly';
     document.getElementById('cargo-val').textContent = `${game.cargoUsed()}/${game.cargoCap()}`;
     document.getElementById('cam-val').textContent = game.combatMode ? 'COMBAT' : CAM[game.cameraMode];
@@ -186,6 +188,17 @@ export class HUD {
         || game.sites.colonies.find((c) => Math.hypot(c.padX - ship.group.position.x, c.padZ - ship.group.position.z) < 42);
       const near = Boolean(pad) && game.mode === 'fly' && !game.terminalOpen && (game.lastAgl < 48 || ship.landed);
       landBtn.hidden = !near;
+    }
+    const tractorBtn = document.getElementById('touch-tractor');
+    if (tractorBtn) {
+      const range = 16 + game.upgrades.tractor * 7;
+      const wreck = game.sites.nearestWreck(ship.group.position.x, ship.group.position.z, range + 10);
+      const dist = wreck ? Math.hypot(wreck.x - ship.group.position.x, wreck.z - ship.group.position.z) : Infinity;
+      const inRange = Boolean(wreck) && dist <= range && game.mode === 'fly' && !game.terminalOpen;
+      const pulling = inRange && (game.input.touchHeld.has('tractor') || game.input.tractorLatch || game.input.keys.has('KeyT') || ship.landed);
+      tractorBtn.classList.toggle('ready', inRange && !pulling);
+      tractorBtn.classList.toggle('on', pulling);
+      tractorBtn.classList.toggle('held', pulling || game.input.touchHeld.has('tractor'));
     }
   }
 

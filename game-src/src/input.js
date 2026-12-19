@@ -23,6 +23,16 @@ export class Input {
     this.stickR = { x: 0, y: 0 };
     this.touchHeld = new Set();
     this.touchPressed = new Set();
+    this.tractorLatch = false;
+    this._tractorDownAt = 0;
+    this.tiltOn = false;
+    this.tiltYaw = 0;
+    this.tiltPitch = 0;
+    this._tiltNeutral = null;
+    this._tiltSample = null;
+    this._tiltFiltX = 0;
+    this._tiltFiltY = 0;
+    this._orientHandler = (e) => this._onOrient(e);
     this.canLock = () => false;
     this.onTouchUsed = null;
     this._bindKeys();
@@ -40,12 +50,18 @@ export class Input {
   }
 
   _scrollUi(target) {
-    return Boolean(target && target.closest && target.closest('#terminal, #map-screen, #help, #menu'));
+    return Boolean(target && target.closest && target.closest('#terminal, #map-screen, #help, #menu, .modal'));
+  }
+
+  _controlTarget(target) {
+    return Boolean(target && target.closest && target.closest(
+      'button, a, input, .hud-btn, .hud-bar, .hud-actions, .modal, .panel, #weapon-bar, #map-screen, #terminal, #help, #menu, #pause-screen, .touch-actions',
+    ));
   }
 
   _uiTarget(target) {
     return Boolean(target && target.closest && target.closest(
-      'button, a, input, .stick, .stick-zone, .look-zone, .touch-actions, #touch, #weapon-bar, #terminal, #map-screen, #menu, #help, #pause-screen',
+      'button, a, input, .hud-btn, .hud-bar, .hud-actions, .modal, .panel, .stick, .stick-zone, .look-zone, .touch-actions, #touch, #weapon-bar, #terminal, #map-screen, #menu, #help, #pause-screen',
     ));
   }
 
@@ -62,6 +78,7 @@ export class Input {
     window.addEventListener('blur', () => {
       this.keys.clear();
       this.fireHeld = false;
+      this.tractorLatch = false;
       this.touchHeld.clear();
       this.stickL.x = 0;
       this.stickL.y = 0;
@@ -79,16 +96,19 @@ export class Input {
     window.addEventListener('selectstart', block);
     window.addEventListener('dragstart', block);
     const flightTouch = (e) => {
-      if (this._scrollUi(e.target)) return;
+      if (this._scrollUi(e.target) || this._controlTarget(e.target)) return;
       const t = e.target;
       if (!t) return;
-      if (t === this.canvas || t.closest?.('#c, #touch, #hud, .stick, .stick-zone, .look-zone, .touch-actions')) {
+      if (t === this.canvas || t.closest?.('#c, #touch, .stick, .stick-zone, .look-zone')) {
         if (e.cancelable) e.preventDefault();
       }
     };
     window.addEventListener('touchstart', flightTouch, { passive: false });
     window.addEventListener('touchmove', flightTouch, { passive: false });
-    window.addEventListener('gesturestart', (e) => e.preventDefault());
+    window.addEventListener('gesturestart', (e) => {
+      if (this._controlTarget(e.target) || this._scrollUi(e.target)) return;
+      e.preventDefault();
+    });
   }
 
   _bindMouse() {
@@ -133,16 +153,24 @@ export class Input {
         btn.classList.add('held');
         this.touchHeld.add(name);
         this.touchPressed.add(name);
+        if (name === 'tractor') this._tractorDownAt = performance.now();
         this._markTouchUsed();
       };
-      const up = (e) => {
+      const release = (e, allowToggle) => {
         e.preventDefault();
         btn.classList.remove('held');
         this.touchHeld.delete(name);
+        if (name === 'tractor') {
+          const heldMs = performance.now() - (this._tractorDownAt || 0);
+          if (allowToggle && heldMs < 280) this.tractorLatch = !this.tractorLatch;
+          else if (!allowToggle || heldMs >= 280) this.tractorLatch = false;
+        }
       };
+      const up = (e) => release(e, true);
+      const cancel = (e) => release(e, false);
       btn.addEventListener('pointerdown', down);
       btn.addEventListener('pointerup', up);
-      btn.addEventListener('pointercancel', up);
+      btn.addEventListener('pointercancel', cancel);
       btn.addEventListener('lostpointercapture', () => {
         btn.classList.remove('held');
         this.touchHeld.delete(name);
@@ -266,5 +294,77 @@ export class Input {
     look.addEventListener('lostpointercapture', (e) => {
       if (pid !== null && e.pointerId === pid) end(e);
     });
+  }
+
+  _screenTilt(beta, gamma) {
+    const raw = (screen.orientation && Number.isFinite(screen.orientation.angle))
+      ? screen.orientation.angle
+      : (Number.isFinite(window.orientation) ? window.orientation : 0);
+    const angle = ((raw % 360) + 360) % 360;
+    if (angle === 90) return { x: beta, y: -gamma };
+    if (angle === 270) return { x: -beta, y: gamma };
+    if (angle === 180) return { x: -gamma, y: -beta };
+    return { x: gamma, y: beta };
+  }
+
+  _onOrient(e) {
+    if (!this.tiltOn || e.beta == null || e.gamma == null) return;
+    const mapped = this._screenTilt(e.beta, e.gamma);
+    if (!this._tiltNeutral) this._tiltNeutral = mapped;
+    this._tiltSample = mapped;
+  }
+
+  updateTilt(dt) {
+    if (!this.tiltOn || !this._tiltNeutral || !this._tiltSample) {
+      this.tiltYaw = 0;
+      this.tiltPitch = 0;
+      return;
+    }
+    const wrap = (v) => ((v + 540) % 360) - 180;
+    const dead = 4.5;
+    const span = 22;
+    const applyDead = (v) => {
+      const a = Math.abs(v);
+      if (a <= dead) return 0;
+      return Math.sign(v) * Math.min(1, (a - dead) / span);
+    };
+    const tx = applyDead(wrap(this._tiltSample.x - this._tiltNeutral.x));
+    const ty = applyDead(wrap(this._tiltSample.y - this._tiltNeutral.y));
+    const k = 1 - Math.exp(-8 * Math.min(0.05, Math.max(0.001, dt || 0.016)));
+    this._tiltFiltX += (tx - this._tiltFiltX) * k;
+    this._tiltFiltY += (ty - this._tiltFiltY) * k;
+    this.tiltYaw = this._tiltFiltX;
+    this.tiltPitch = this._tiltFiltY;
+  }
+
+  async setTilt(on) {
+    if (!on) {
+      this.tiltOn = false;
+      this.tiltYaw = 0;
+      this.tiltPitch = 0;
+      this._tiltNeutral = null;
+      this._tiltSample = null;
+      this._tiltFiltX = 0;
+      this._tiltFiltY = 0;
+      window.removeEventListener('deviceorientation', this._orientHandler);
+      return { ok: true, on: false };
+    }
+    const DOE = window.DeviceOrientationEvent;
+    if (!DOE) return { ok: false, reason: 'unavailable' };
+    if (typeof DOE.requestPermission === 'function') {
+      try {
+        const perm = await DOE.requestPermission();
+        if (perm !== 'granted') return { ok: false, reason: 'denied' };
+      } catch {
+        return { ok: false, reason: 'denied' };
+      }
+    }
+    this.tiltOn = true;
+    this._tiltNeutral = null;
+    this._tiltSample = null;
+    this._tiltFiltX = 0;
+    this._tiltFiltY = 0;
+    window.addEventListener('deviceorientation', this._orientHandler);
+    return { ok: true, on: true };
   }
 }

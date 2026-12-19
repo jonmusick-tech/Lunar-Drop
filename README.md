@@ -37,4 +37,4 @@ Vite is configured with `base: './'`, so a rebuilt `dist/` can be copied to the 
 
 **ICE Crystals** are rare exotic mission/power cores from surface wrecks. **Water** is bulk colony life-support. They are different cargo.
 
-Phones show a left **MOVE** stick, right-side drag to steer, **COMBAT**, numbered weapons `1`–`4`, and **FIRE**. Land on a glowing pad to trade, deliver relief, and buy shipyard upgrades.
+Phones show a left **MOVE** stick, right-side drag to steer, a compact **FIRE / TRACTOR / CLIMB / DESCEND** cluster, numbered weapons `1`–`4` along the edge, and **COMBAT / CAM / MAP / TILT / TOUCH / SOUND / ?** in the top-right strip. **TRACTOR** pulses when a wreck is in range; hold or tap it to pull salvage. **TILT** is optional accelerometer steering and starts off. Land on a glowing pad to trade, deliver relief, and buy shipyard upgrades.
