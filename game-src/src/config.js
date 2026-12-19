@@ -4,9 +4,16 @@ export const WORLD = 4000;
 export const SEG = 300;
 export const HALF = WORLD / 2;
 export const PLAY_RADIUS = 1480;
+export const DARK_SIDE_INNER = PLAY_RADIUS;
+export const DARK_SIDE_LASER = PLAY_RADIUS + 90;
+export const MOON_CURVE_R = 9800;
 export const METERS = 4;
 export const SEED = 2088;
 export const TILE = 256;
+export const LUNAR_G = 1.62;
+export const COLONY_COUNT = 8;
+export const GENESIS_BONUS_SCORE = 2400;
+export const GENESIS_BONUS_CREDITS = 860;
 
 // Low sun, slightly forward of the Earth-facing hemisphere so Earthrise is mostly lit.
 export const SUN_DIR = new THREE.Vector3(0.846, 0.31, 0.433).normalize();
@@ -21,6 +28,7 @@ export const DIFFICULTIES = {
     name: 'EASY',
     blurb: 'Flight assist, hover on stick release, extra wrecks, generous combat lock',
     wreckCount: 22,
+    wreckFloor: 10,
     autoLevel: 9.4,
     linDampIdle: 4.6,
     linDampMove: 0.72,
@@ -45,6 +53,7 @@ export const DIFFICULTIES = {
     name: 'STANDARD',
     blurb: 'Assisted flight with lighter damping and a full combat picture',
     wreckCount: 14,
+    wreckFloor: 6,
     autoLevel: 5.2,
     linDampIdle: 2.1,
     linDampMove: 0.48,
@@ -69,6 +78,7 @@ export const DIFFICULTIES = {
     name: 'VETERAN',
     blurb: 'Manual trim, thinner salvage field, sharper hostile fire',
     wreckCount: 10,
+    wreckFloor: 6,
     autoLevel: 2.4,
     linDampIdle: 0.55,
     linDampMove: 0.32,
@@ -117,15 +127,16 @@ export const COMMODITIES = [
   { key: 'titanium', name: 'TITANIUM', unit: 'ALLOY', blurb: 'Structural alloy stripped from crashed hulls. High trade value at mines and ports.' },
   { key: 'shield', name: 'SHIELD', unit: 'CORE', blurb: 'Barrier cores. Recovering one recharges the dropship shield.' },
   { key: 'relic', name: 'RELIC', unit: 'TECH', blurb: 'Pre-collapse avionics and survey tech. Rare, valuable, sold intact.' },
+  { key: 'genesis', name: 'GENESIS', unit: 'CRYSTAL', blurb: 'Rare gold-emerald colony core. Install at a dome to permanently stabilize it.' },
 ];
 
 export const CARGO_KEYS = COMMODITIES.map((c) => c.key);
 
 export const BASE_SELL = {
-  o2: 24, water: 38, he3: 96, ice: 160, meds: 72, titanium: 88, shield: 124, relic: 210,
+  o2: 24, water: 38, he3: 96, ice: 160, meds: 72, titanium: 88, shield: 124, relic: 210, genesis: 420,
 };
 export const BASE_BUY = {
-  o2: 34, water: 54, he3: 128, ice: 220, meds: 98, titanium: 118, shield: 168, relic: 280,
+  o2: 34, water: 54, he3: 128, ice: 220, meds: 98, titanium: 118, shield: 168, relic: 280, genesis: 640,
 };
 export const UPGRADE_COST = [260, 440, 700, 1040, 1480];
 
@@ -183,4 +194,13 @@ export function cargoSum(cargo) {
   let n = 0;
   for (const key of CARGO_KEYS) n += cargo[key] || 0;
   return n;
+}
+
+export function moonCurve(x, z) {
+  const r2 = x * x + z * z;
+  return -(r2) / (2 * MOON_CURVE_R);
+}
+
+export function radialDist(x, z) {
+  return Math.hypot(x, z);
 }

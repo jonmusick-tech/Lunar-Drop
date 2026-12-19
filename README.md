@@ -35,6 +35,6 @@ Vite is configured with `base: './'`, so a rebuilt `dist/` can be copied to the 
 - `F` / left click fire, `T` tractor beam
 - `P` pause. Progress is stored in this browser.
 
-**ICE Crystals** are rare exotic mission/power cores from surface wrecks. **Water** is bulk colony life-support. They are different cargo.
+**ICE Crystals** are rare exotic mission/power cores from surface wrecks. **Water** is bulk colony life-support. They are different cargo. **Genesis Crystals** permanently stabilize a colony. Install one at each of the 8 domes to complete Lunar Rescue.
 
 Phones show a left **MOVE** stick, right-side drag to steer, a compact **FIRE / TRACTOR / CLIMB / DESCEND** cluster, numbered weapons `1`–`4` along the edge, and **COMBAT / CAM / MAP / TILT / TOUCH / AUDIO / ?** in the top-right strip. **AUDIO** cycles MUSIC + SFX, SFX only, and fully muted. **TRACTOR** pulses when a wreck is in range; hold or tap it to pull salvage. **TILT** is optional accelerometer steering and starts off. Land on a glowing pad to trade, deliver relief, and buy shipyard upgrades. The score is an original dynamic orchestral cue that shifts from menu overture to lunar patrol, combat, and docked colony themes.

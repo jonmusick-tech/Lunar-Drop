@@ -2,11 +2,13 @@ export function prefersTouchUi() {
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   const fine = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
   const points = navigator.maxTouchPoints || 0;
-  const narrow = Math.min(window.innerWidth || 0, window.innerHeight || 0) <= 820
-    || (window.innerWidth || 0) <= 900;
+  const width = window.innerWidth || 0;
+  const height = window.innerHeight || 0;
+  if (width >= 1100 && !coarse) return false;
+  const narrow = Math.min(width, height) <= 820 || width <= 900;
   if (coarse) return true;
   if (narrow && (points > 0 || !fine)) return true;
-  if ((window.innerWidth || 0) <= 900) return true;
+  if (width <= 900) return true;
   return false;
 }
 
