@@ -843,6 +843,72 @@ body.touch-ui #btn-touch { border-color: var(--amber); color: var(--amber); }
   #colony-health { top: 148px; left: 8px; }
 }
 
+@media (max-width: 640px) and (orientation: portrait) {
+  body.touch-ui.playing .top {
+    top: max(6px, env(safe-area-inset-top));
+    left: 8px;
+    right: 8px;
+    min-height: 0;
+    pointer-events: none;
+  }
+  body.touch-ui.playing .brand-mini {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    top: max(38px, calc(env(safe-area-inset-top) + 32px));
+    min-width: 0;
+    width: auto;
+    padding: 3px 8px;
+    background: rgba(4, 10, 14, 0.72);
+    z-index: 36;
+  }
+  body.touch-ui.playing #mission-line { display: none; }
+  body.touch-ui.playing #stabilize-line {
+    margin: 0;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    white-space: nowrap;
+  }
+  body.touch-ui.playing #warning {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    top: max(58px, calc(env(safe-area-inset-top) + 52px));
+    text-align: center;
+    font-size: 11px;
+    z-index: 36;
+  }
+  body.touch-ui.playing #weapon-bar {
+    top: max(78px, calc(env(safe-area-inset-top) + 72px));
+    bottom: auto;
+    left: 50%;
+    width: min(96vw, 374px);
+    max-width: min(96vw, 374px);
+    z-index: 36;
+  }
+  body.touch-ui.playing .sphere-radar {
+    left: max(8px, env(safe-area-inset-left));
+    top: max(112px, calc(env(safe-area-inset-top) + 106px));
+    width: 84px;
+    height: 84px;
+  }
+  body.touch-ui.playing #colony-health {
+    left: max(8px, env(safe-area-inset-left));
+    top: max(202px, calc(env(safe-area-inset-top) + 196px));
+    max-width: 148px;
+    font-size: 10px;
+  }
+  body.touch-ui.playing #touch-hint {
+    top: max(248px, calc(env(safe-area-inset-top) + 242px));
+  }
+  body.touch-ui.playing #combat-banner {
+    top: max(248px, calc(env(safe-area-inset-top) + 242px));
+  }
+  body.touch-ui.playing .look-zone {
+    top: 112px;
+  }
+}
+
 @media (min-width: 901px) {
   body.playing .sphere-radar,
   body.touch-ui.playing .sphere-radar {
