@@ -70,10 +70,9 @@ const earthFragment = /* glsl */ `
     albedo = mix(albedo, vec3(0.16, 0.42, 0.4), coast);
     albedo = mix(albedo, vec3(0.9, 0.93, 0.96), ice);
 
-    float clouds = fbm(sp * 3.6 + vec3(uTime * 0.011, uTime * 0.004, -uTime * 0.007));
-    float cloud = smoothstep(0.54, 0.74, clouds);
-    float cloudHi = smoothstep(0.68, 0.86, fbm(sp * 7.0 + vec3(2.0, uTime * 0.02, 1.0)));
-    albedo = mix(albedo, vec3(0.93, 0.95, 0.98), clamp(cloud * 0.82 + cloudHi * 0.35, 0.0, 0.92));
+    float clouds = fbm(sp * 3.6 + vec3(uTime * 0.008, uTime * 0.003, -uTime * 0.005));
+    float cloud = smoothstep(0.56, 0.76, clouds);
+    albedo = mix(albedo, vec3(0.9, 0.93, 0.97), cloud * 0.28);
 
     float ndl = dot(sp, normalize(uSun));
     float day = smoothstep(-0.12, 0.28, ndl);
@@ -87,8 +86,8 @@ const earthFragment = /* glsl */ `
     float cityB = smoothstep(0.72, 0.92, noise3(sp * 48.0 + 3.0));
     vec3 night = vec3(1.0, 0.72, 0.38) * cities * (0.35 + cityB) * (1.0 - day) * 2.4;
 
-    float fres = pow(1.0 - max(dot(sp, viewDir), 0.0), 2.6);
-    vec3 atm = vec3(0.35, 0.6, 1.0) * fres * day * 0.45;
+    float fres = pow(1.0 - max(dot(sp, viewDir), 0.0), 2.2);
+    vec3 atm = vec3(0.38, 0.64, 1.0) * fres * (0.18 + day * 0.72);
 
     vec3 color = albedo * wrap + vec3(spec) + night + atm;
     gl_FragColor = vec4(color, 1.0);
@@ -151,7 +150,7 @@ function starMaterial() {
 
 function buildStars() {
   const rng = mulberry32(2088 * 3 + 11);
-  const count = 6200;
+  const count = 8600;
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
@@ -191,8 +190,8 @@ function buildStars() {
       colors[n * 3 + 2] = 1.0;
     }
     const bright = milky ? 0.25 + rng() * 0.45 : rng();
-    sizes[n] = (bright > 0.97 ? 2.6 : bright > 0.85 ? 1.8 : 1.15) * (milky ? 0.8 : 1);
-    brights[n] = milky ? 0.35 + bright * 0.5 : 0.45 + bright * 1.35;
+    sizes[n] = (bright > 0.97 ? 3.1 : bright > 0.85 ? 2.05 : 1.28) * (milky ? 0.85 : 1);
+    brights[n] = milky ? 0.4 + bright * 0.55 : 0.55 + bright * 1.5;
     n++;
   }
   const geo = new THREE.BufferGeometry();
@@ -239,7 +238,69 @@ function buildEarth() {
   atmo.position.copy(EARTH_POS);
   atmo.renderOrder = 1;
   atmo.name = 'atmosphere';
-  return { earth, atmo, mat, atmoMat };
+
+  const cloudGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.018, 64, 48);
+  const cloudMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uSun: { value: SUN_DIR.clone() },
+      uCam: { value: new THREE.Vector3() },
+      uTime: { value: 0 },
+    },
+    vertexShader: earthVertex,
+    fragmentShader: /* glsl */ `
+      varying vec3 vObj;
+      varying vec3 vWorld;
+      varying vec3 vNormalW;
+      uniform vec3 uSun;
+      uniform vec3 uCam;
+      uniform float uTime;
+      float hash3(vec3 p) {
+        p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.13));
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+      float noise3(vec3 p) {
+        vec3 i = floor(p);
+        vec3 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(hash3(i), hash3(i + vec3(1.0, 0.0, 0.0)), f.x),
+              mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+          mix(mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x),
+              mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+          f.z);
+      }
+      float fbm(vec3 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 5; i++) {
+          v += a * noise3(p);
+          p = p * 2.05 + vec3(1.7, 9.2, 2.4);
+          a *= 0.5;
+        }
+        return v;
+      }
+      void main() {
+        vec3 sp = normalize(vObj);
+        float n = fbm(sp * 3.8 + vec3(uTime * 0.018, uTime * 0.006, -uTime * 0.011));
+        float n2 = fbm(sp * 8.0 + vec3(2.0, uTime * 0.03, 1.0));
+        float cloud = smoothstep(0.5, 0.74, n) * 0.85 + smoothstep(0.66, 0.88, n2) * 0.3;
+        vec3 viewDir = normalize(uCam - vWorld);
+        float ndl = dot(normalize(vNormalW), normalize(uSun));
+        float day = smoothstep(-0.15, 0.32, ndl);
+        float fres = pow(1.0 - max(dot(normalize(vNormalW), viewDir), 0.0), 2.0);
+        vec3 col = vec3(0.92, 0.95, 0.99) * (0.18 + day * 0.95) + vec3(0.4, 0.62, 1.0) * fres * 0.25;
+        gl_FragColor = vec4(col, clamp(cloud, 0.0, 0.78));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+  });
+  const clouds = new THREE.Mesh(cloudGeo, cloudMat);
+  clouds.position.copy(EARTH_POS);
+  clouds.renderOrder = 1;
+  clouds.name = 'earth-clouds';
+  return { earth, atmo, clouds, mat, atmoMat, cloudMat };
 }
 
 function buildSun() {
@@ -273,9 +334,22 @@ function buildSun() {
 
 export function createSky(scene) {
   const stars = buildStars();
-  const { earth, atmo, mat, atmoMat } = buildEarth();
+  const { earth, atmo, clouds, mat, atmoMat, cloudMat } = buildEarth();
   const sun = buildSun();
-  scene.add(stars, earth, atmo, sun);
+  scene.add(stars, earth, clouds, atmo, sun);
+
+  const rim = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 24, 16),
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.18, 0.22, 0.32),
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.BackSide,
+      depthWrite: false,
+    }),
+  );
+  rim.visible = false;
+  scene.add(rim);
 
   const sunLight = new THREE.DirectionalLight(0xfff2df, 5.4);
   sunLight.name = 'sun-light';
@@ -300,12 +374,16 @@ export function createSky(scene) {
   scene.add(earthShine);
   scene.add(earthShine.target);
 
-  const hemi = new THREE.HemisphereLight(0x243044, 0x07080c, 0.16);
+  const hemi = new THREE.HemisphereLight(0x2a3850, 0x0a0b10, 0.22);
   scene.add(hemi);
+  const rimLight = new THREE.DirectionalLight(0x9eb6d8, 0.38);
+  rimLight.position.set(-0.4, 0.15, -0.8);
+  scene.add(rimLight);
 
   return {
     stars,
     earth,
+    clouds,
     atmo,
     sun,
     sunLight,
@@ -314,6 +392,10 @@ export function createSky(scene) {
       mat.uniforms.uCam.value.copy(camera.position);
       mat.uniforms.uTime.value = time;
       atmoMat.uniforms.uCam.value.copy(camera.position);
+      cloudMat.uniforms.uCam.value.copy(camera.position);
+      cloudMat.uniforms.uTime.value = time;
+      clouds.rotation.y = time * 0.012;
+      stars.rotation.y = time * 0.002;
     },
     follow(target) {
       sunLight.position.set(

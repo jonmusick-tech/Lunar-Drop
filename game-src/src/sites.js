@@ -264,41 +264,145 @@ function buildColony(colony) {
   return group;
 }
 
+const BEACON_COLORS = {
+  hauler: 0xffb03a,
+  satellite: 0x8ecbff,
+  rover: 0x7dffa8,
+  pod: 0xff7a8a,
+  crystal: 0x9fffff,
+};
+
+function wreckMats() {
+  return {
+    metal: new THREE.MeshStandardMaterial({ color: 0x5a5048, metalness: 0.58, roughness: 0.58 }),
+    dark: new THREE.MeshStandardMaterial({ color: 0x221c1a, metalness: 0.42, roughness: 0.7 }),
+    rust: new THREE.MeshStandardMaterial({ color: 0x6a3a28, metalness: 0.4, roughness: 0.72 }),
+    panel: new THREE.MeshStandardMaterial({
+      color: 0x1a2838, metalness: 0.55, roughness: 0.32, emissive: 0x102030, emissiveIntensity: 0.45,
+    }),
+    ice: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 2.4, 2.8), toneMapped: false }),
+  };
+}
+
+function addWreckMesh(group, geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.rotation.set(rx, ry, rz);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  group.add(m);
+  return m;
+}
+
+function buildHauler(group, mats) {
+  addWreckMesh(group, new THREE.BoxGeometry(8.4, 1.5, 2.8), mats.metal, 0, 0.45, 0, 0, 0, 0.22);
+  addWreckMesh(group, new THREE.BoxGeometry(2.4, 1.2, 2.1), mats.dark, -4.2, 0.2, 0.35, 0, 0, 0.55);
+  addWreckMesh(group, new THREE.BoxGeometry(2.2, 1.1, 1.8), mats.rust, 3.6, 0.7, -0.4, 0.2, 0.3, -0.4);
+  addWreckMesh(group, new THREE.BoxGeometry(1.6, 1.4, 1.6), mats.metal, 1.2, 1.15, 0.8, 0.4, 0.2, 0.1);
+  addWreckMesh(group, new THREE.BoxGeometry(0.12, 1.8, 1.3), mats.dark, 3.1, 1.4, 0, 0, 0, -0.5);
+  addWreckMesh(group, new THREE.CylinderGeometry(0.35, 0.4, 1.4, 8), mats.dark, -1.4, 0.2, 1.5, 0.8, 0, 0.4);
+}
+
+function buildSatellite(group, mats) {
+  addWreckMesh(group, new THREE.BoxGeometry(1.6, 1.2, 1.6), mats.metal, 0, 0.7, 0, 0.3, 0.4, 0.2);
+  addWreckMesh(group, new THREE.CylinderGeometry(1.7, 1.7, 0.1, 16), mats.panel, 1.8, 1.1, 0.2, 0.9, 0.2, 0.3);
+  addWreckMesh(group, new THREE.BoxGeometry(3.4, 0.06, 1.3), mats.panel, -2.1, 0.85, 0.4, 0.2, 0.5, -0.4);
+  addWreckMesh(group, new THREE.BoxGeometry(3.1, 0.06, 1.2), mats.panel, 2.4, 0.4, -0.8, -0.5, -0.2, 0.6);
+  addWreckMesh(group, new THREE.CylinderGeometry(0.06, 0.08, 2.4, 6), mats.dark, 0.2, 1.8, -0.3, 0.4, 0, 0.2);
+  addWreckMesh(group, new THREE.SphereGeometry(0.22, 8, 8), mats.ice, 0.2, 2.9, -0.6);
+}
+
+function buildRover(group, mats) {
+  addWreckMesh(group, new THREE.BoxGeometry(3.4, 0.7, 2.1), mats.metal, 0, 0.55, 0, 0.15, 0.3, 0.35);
+  addWreckMesh(group, new THREE.BoxGeometry(1.3, 0.7, 1.4), mats.dark, -0.6, 1.05, 0.1, 0.2, 0, 0.2);
+  const wheel = new THREE.CylinderGeometry(0.48, 0.48, 0.28, 10);
+  addWreckMesh(group, wheel, mats.dark, -1.2, 0.35, 1.15, 0, 0, Math.PI / 2);
+  addWreckMesh(group, wheel, mats.dark, 1.15, 0.28, 1.05, 0.4, 0, Math.PI / 2);
+  addWreckMesh(group, wheel, mats.dark, -1.05, 0.55, -1.1, 0.8, 0.2, 1.2);
+  addWreckMesh(group, new THREE.CylinderGeometry(0.05, 0.07, 1.8, 6), mats.metal, 0.8, 1.5, -0.2, 0.5, 0, 0.3);
+}
+
+function buildPod(group, mats) {
+  addWreckMesh(group, new THREE.CylinderGeometry(0.85, 0.95, 2.6, 12), mats.rust, 0, 0.7, 0, 0.9, 0.2, 0.4);
+  addWreckMesh(group, new THREE.SphereGeometry(0.88, 12, 10), mats.metal, 0.9, 0.55, 0.7);
+  addWreckMesh(group, new THREE.BoxGeometry(0.7, 0.18, 0.7), mats.dark, -1.1, 0.2, -0.4, 0.3, 0.4, 0);
+  addWreckMesh(group, new THREE.TorusGeometry(0.7, 0.08, 8, 14), mats.metal, 0.1, 0.85, 0.1, 0.9, 0, 0.3);
+}
+
+function buildCrystal(group, mats) {
+  addWreckMesh(group, new THREE.DodecahedronGeometry(1.5, 0), mats.dark, 0, 0.4, 0, 0.4, 0.6, 0.2);
+  addWreckMesh(group, new THREE.DodecahedronGeometry(0.9, 0), mats.metal, 1.3, 0.25, 0.6, 0.2, 1.1, 0.4);
+  addWreckMesh(group, new THREE.IcosahedronGeometry(0.7, 0), mats.dark, -1.1, 0.2, -0.5, 0.5, 0.3, 0.8);
+}
+
 function buildWreck(wreck, rngRot) {
   const group = new THREE.Group();
   group.position.set(wreck.x, wreck.groundY, wreck.z);
   group.rotation.y = rngRot;
-  const metal = new THREE.MeshStandardMaterial({ color: 0x4a403c, metalness: 0.55, roughness: 0.62 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x211c1b, metalness: 0.4, roughness: 0.7 });
-  const hull = new THREE.Mesh(new THREE.BoxGeometry(6.5, 1.3, 2.4), metal);
-  hull.position.set(0, 0.3, 0);
-  hull.rotation.z = 0.25;
-  hull.castShadow = true;
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1, 1.6), dark);
-  nose.position.set(-3.6, 0.15, 0.4);
-  nose.rotation.z = 0.5;
-  nose.castShadow = true;
-  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.4, 1.1), dark);
-  fin.position.set(2.4, 1.1, 0);
-  fin.rotation.z = -0.4;
-  group.add(hull, nose, fin);
+  const mats = wreckMats();
+  const kind = wreck.kind || 'hauler';
+  if (kind === 'satellite') buildSatellite(group, mats);
+  else if (kind === 'rover') buildRover(group, mats);
+  else if (kind === 'pod') buildPod(group, mats);
+  else if (kind === 'crystal') buildCrystal(group, mats);
+  else buildHauler(group, mats);
+
   const crystals = new THREE.Group();
-  const geo = new THREE.OctahedronGeometry(0.55, 0);
-  const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 2.4, 2.8), toneMapped: false });
-  for (let i = 0; i < 5; i++) {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set((i - 2) * 0.7, 0.8 + (i % 2) * 0.45, (i % 3) * 0.35);
+  const geo = new THREE.OctahedronGeometry(0.5, 0);
+  const iceCount = kind === 'crystal' ? 7 : 3;
+  for (let i = 0; i < iceCount; i++) {
+    const m = new THREE.Mesh(geo, mats.ice);
+    m.position.set((i - iceCount / 2) * 0.55, 0.85 + (i % 2) * 0.4, (i % 3) * 0.32);
     m.rotation.set(i, i * 0.6, 0.2);
-    m.scale.setScalar(0.6 + (i % 3) * 0.25);
+    m.scale.setScalar(0.55 + (i % 3) * 0.22);
     crystals.add(m);
   }
   group.add(crystals);
-  const light = new THREE.PointLight(0x9fffff, 0, 16, 2);
-  light.position.set(0, 1.4, 0);
+
+  const smoke = new THREE.Mesh(
+    new THREE.SphereGeometry(0.55, 8, 8),
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.35, 0.32, 0.3),
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    }),
+  );
+  smoke.position.set(0.4, 1.6, 0.2);
+  group.add(smoke);
+
+  const beaconColor = BEACON_COLORS[kind] || 0x9fffff;
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.55, 48, 10, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(beaconColor).multiplyScalar(1.6),
+      transparent: true,
+      opacity: 0.38,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    }),
+  );
+  beam.position.y = 24;
+  group.add(beam);
+  const cap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.38, 10, 10),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(beaconColor).multiplyScalar(2.1), toneMapped: false }),
+  );
+  cap.position.y = 2.4;
+  group.add(cap);
+
+  const light = new THREE.PointLight(beaconColor, 0, 22, 2);
+  light.position.set(0, 2.2, 0);
   group.add(light);
   wreck.group = group;
   wreck.crystals = crystals;
   wreck.light = light;
+  wreck.beam = beam;
+  wreck.cap = cap;
+  wreck.smoke = smoke;
+  wreck.beaconColor = beaconColor;
   return group;
 }
 
@@ -348,7 +452,7 @@ export class Sites {
     let best = null;
     let bestD = range;
     for (const w of this.wrecks) {
-      if (w.salvaged) continue;
+      if (w.salvaged || w.active === false) continue;
       const d = Math.hypot(x - w.x, z - w.z);
       if (d < bestD) {
         bestD = d;
@@ -393,14 +497,32 @@ export class Sites {
       }
     }
     for (const w of this.wrecks) {
-      if (!w.salvaged) {
+      const live = w.active !== false && !w.salvaged;
+      if (w.group) w.group.visible = w.active !== false;
+      if (live) {
         w.crystals.rotation.y += dt * 0.6;
         w.crystals.visible = true;
         const d = Math.hypot(camera.position.x - w.x, camera.position.z - w.z);
-        w.light.intensity = d < 180 ? 14 : 0;
+        const pulse = 0.55 + 0.45 * Math.sin(t * 3.2 + w.x);
+        w.light.intensity = d < 420 ? 10 + pulse * 10 : 4;
+        if (w.beam) {
+          w.beam.visible = true;
+          w.beam.material.opacity = 0.22 + pulse * 0.28;
+          w.beam.rotation.y += dt * 0.4;
+        }
+        if (w.cap) {
+          w.cap.visible = true;
+          w.cap.scale.setScalar(0.9 + pulse * 0.25);
+        }
+        if (w.smoke) {
+          w.smoke.position.y = 1.5 + Math.sin(t * 1.4 + w.z) * 0.25;
+          w.smoke.material.opacity = 0.18 + pulse * 0.12;
+        }
       } else {
-        w.crystals.visible = false;
-        w.light.intensity = 0;
+        if (w.crystals) w.crystals.visible = false;
+        if (w.light) w.light.intensity = 0;
+        if (w.beam) w.beam.visible = false;
+        if (w.cap) w.cap.visible = !w.salvaged && w.active !== false;
       }
     }
   }

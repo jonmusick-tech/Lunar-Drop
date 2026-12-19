@@ -6,7 +6,10 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { AudioBus } from './audio.js';
 import { Combat } from './combat.js';
-import { BASE_BUY, BASE_SELL, METERS, PLAY_RADIUS, UPGRADE_COST } from './config.js';
+import {
+  BASE_BUY, BASE_SELL, CARGO_KEYS, DIFFICULTIES, METERS, PLAY_RADIUS, UPGRADE_COST, WEAPONS,
+  cargoSum, emptyCargo, loadDifficulty, saveDifficulty,
+} from './config.js';
 import { FX } from './particles.js';
 import { HUD } from './hud.js';
 import { Input, prefersTouchUi } from './input.js';
@@ -61,9 +64,15 @@ export class Game {
     this.score = 0;
     this.highScore = 0;
     this.credits = 320;
-    this.cargo = { o2: 6, water: 2, he3: 0, ice: 0, meds: 2 };
+    this.cargo = { ...emptyCargo(), o2: 6, water: 2, meds: 2 };
     this.upgrades = { thrusters: 0, armor: 0, shields: 0, weapons: 0, cargo: 0, tractor: 0 };
     this.missiles = 8;
+    this.difficultyId = loadDifficulty();
+    this.difficulty = DIFFICULTIES[this.difficultyId];
+    this.combatMode = false;
+    this.combatCue = false;
+    this.weapon = 1;
+    this.empCd = 0;
     this.stats = { rescues: 0, revives: 0, kills: 0, salvage: 0, deliveries: 0 };
     this.cameraMode = 0;
     this.shake = 0;
@@ -110,6 +119,10 @@ export class Game {
   _bindUi() {
     document.getElementById('btn-launch').onclick = () => this.startMission(false);
     document.getElementById('btn-continue').onclick = () => this.startMission(true);
+    document.querySelectorAll('[data-diff]').forEach((btn) => {
+      btn.onclick = () => this.setDifficulty(btn.dataset.diff);
+    });
+    document.getElementById('btn-combat').onclick = () => this.toggleCombat();
     document.getElementById('btn-cam').onclick = () => this.cycleCamera();
     document.getElementById('btn-map').onclick = () => this.toggleMap();
     document.getElementById('btn-help').onclick = () => { this.helpOpen = !this.helpOpen; };
@@ -165,7 +178,7 @@ export class Game {
     this.sites = new Sites(this.scene, this.terrain);
     this.combat = new Combat(this.scene, this.sites.colonies);
     for (const e of this.combat.enemies) {
-      e.y = this.terrain.heightAt(e.x, e.z) + (e.kind === 'drone' ? 16 : 9);
+      e.y = this.terrain.heightAt(e.x, e.z) + (e.kind === 'drone' ? 24 : 12);
       e.mesh.position.set(e.x, e.y, e.z);
     }
     this.fx = new FX(this.scene);
@@ -176,7 +189,8 @@ export class Game {
     this.colonySnap = this.sites.colonies.map((c) => ({
       id: c.id, o2: c.o2, power: c.power, supplies: c.supplies, stock: { ...c.stock },
     }));
-    this.wreckSnap = this.sites.wrecks.map((w) => ({ id: w.id, ice: w.ice }));
+    this.wreckSnap = this.sites.wrecks.map((w) => ({ id: w.id, ice: w.ice, loot: { ...w.loot } }));
+    this.applyDifficulty(this.difficultyId);
     this.placeShip(true);
     status('CALIBRATING LENSES');
     await frame();
@@ -197,10 +211,10 @@ export class Game {
     this.renderer.getSize(size);
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(size, 0.42, 0.5, 1.02);
-    this.bloom.threshold = 1.02;
-    this.bloom.strength = 0.42;
-    this.bloom.radius = 0.48;
+    this.bloom = new UnrealBloomPass(size, 0.34, 0.42, 1.08);
+    this.bloom.threshold = 1.08;
+    this.bloom.strength = 0.34;
+    this.bloom.radius = 0.42;
     this.composer.addPass(this.bloom);
     this.composer.addPass(new ShaderPass(VignetteShader));
     this.composer.addPass(new OutputPass());
@@ -249,12 +263,15 @@ export class Game {
     const blockers = this.sites.colonies.map((c) => ({
       x: c.x, z: c.z, r: (c.radius || 12) * 0.92, top: c.groundY + (c.radius || 12),
     }));
-    const flight = this.ship.update(dt, ctrl, this.terrain, blockers, sim && !this.ship.dead);
+    const padAssist = this.sites.padUnder(this.ship.group.position.x, this.ship.group.position.z)
+      || this.sites.colonies.find((c) => Math.hypot(c.padX - this.ship.group.position.x, c.padZ - this.ship.group.position.z) < this.difficulty.padRadius);
+    const flight = this.ship.update(dt, ctrl, this.terrain, blockers, sim && !this.ship.dead, { pad: padAssist });
     this.lastAgl = flight.agl;
     if (sim) this._boundary(dt);
     if (sim) this._landing(dt, flight);
     if (sim) this._salvage(dt, ctrl);
     if (sim) this._weapons(dt, ctrl);
+    this._combatCue();
     this.combat.update(
       dt,
       this.ship,
@@ -328,6 +345,11 @@ export class Game {
     if (this.terminalOpen && (pressed.has('Enter') || pressed.has('Space'))) this.launchFromPad();
     if (this.mode !== 'fly' || this.terminalOpen) return;
     if (pressed.has('KeyC') || touch.has('cam')) this.cycleCamera();
+    if (pressed.has('KeyV') || touch.has('combat')) this.toggleCombat();
+    if (pressed.has('Digit1') || pressed.has('Numpad1')) this.selectWeapon(1);
+    if (pressed.has('Digit2') || pressed.has('Numpad2')) this.selectWeapon(2);
+    if (pressed.has('Digit3') || pressed.has('Numpad3')) this.selectWeapon(3);
+    if (pressed.has('Digit4') || pressed.has('Numpad4')) this.selectWeapon(4);
     if (pressed.has('KeyM') || touch.has('map')) this.toggleMap();
     if (pressed.has('KeyE') || touch.has('hover')) {
       this.ship.hoverLock = !this.ship.hoverLock;
@@ -356,6 +378,7 @@ export class Game {
       pitchStick: clamp(pitchKey + dz(i.stickR.y), -1, 1),
       fire: i.fireHeld || i.keys.has('KeyF') || i.touchHeld.has('fire'),
       missile: i.pressed.has('KeyQ') || i.missileQueued || i.touchPressed.has('missile'),
+      emp: i.pressed.has('KeyR'),
       tractor: i.keys.has('KeyT') || i.touchHeld.has('tractor'),
     };
     if (this.debugCtrl) Object.assign(ctrl, this.debugCtrl);
@@ -427,16 +450,37 @@ export class Game {
       this.hud.toast('CARGO BAY FULL');
       return;
     }
-    const take = Math.min(space, wreck.ice);
-    this.cargo.ice += take;
-    wreck.ice -= take;
+    const loot = wreck.loot || { ice: wreck.ice || 0 };
+    const taken = [];
+    let units = 0;
+    for (const key of CARGO_KEYS) {
+      const have = loot[key] || 0;
+      if (have <= 0) continue;
+      const room = this.cargoCap() - this.cargoUsed();
+      if (room <= 0) break;
+      const take = Math.min(room, have);
+      this.cargo[key] = (this.cargo[key] || 0) + take;
+      loot[key] = have - take;
+      units += take;
+      taken.push(`${take} ${key.toUpperCase()}`);
+      if (key === 'meds') this.ship.hull = Math.min(this.ship.hullMax, this.ship.hull + 18 * take);
+      if (key === 'shield') this.ship.shield = Math.min(this.ship.shieldMax, this.ship.shield + 22 * take);
+      if (key === 'he3') this.ship.shield = Math.min(this.ship.shieldMax, this.ship.shield + 8 * take);
+    }
+    wreck.loot = loot;
+    wreck.ice = loot.ice || 0;
     wreck.salvageTime = 0;
-    if (wreck.ice <= 0) wreck.salvaged = true;
-    this.score += 90 * take;
-    this.stats.salvage += take;
+    const remain = CARGO_KEYS.reduce((n, key) => n + (loot[key] || 0), 0);
+    if (remain <= 0) wreck.salvaged = true;
+    if (units <= 0) {
+      this.hud.toast('CARGO BAY FULL');
+      return;
+    }
+    this.score += 70 * units;
+    this.stats.salvage += units;
     this.audio.salvage();
-    this.hud.toast(`SALVAGED ${take} ICE`);
-    this.hud.radio(`${wreck.name} — ${take} ICE CRYSTALS ABOARD`);
+    this.hud.toast(`SALVAGED ${taken.join(' · ')}`);
+    this.hud.radio(`${wreck.name} — ${taken.join(', ')} ABOARD`);
     this.fx.explode(new THREE.Vector3(wreck.x, wreck.groundY + 1, wreck.z), 0.45, new THREE.Color(0.6, 1.8, 2.2));
     this.saveGame();
   }
@@ -444,31 +488,131 @@ export class Game {
   _weapons(dt, ctrl) {
     this.fireCd = Math.max(0, this.fireCd - dt);
     this.missileCd = Math.max(0, this.missileCd - dt);
-    this.heat = Math.max(0, this.heat - dt * (this.overheated ? 0.32 : 0.2));
+    this.empCd = Math.max(0, this.empCd - dt);
+    this.heat = Math.max(0, this.heat - dt * (this.overheated ? 0.32 : 0.22));
     if (this.overheated && this.heat < 0.3) this.overheated = false;
     this.ship.forward(this._fwd);
+    this.combat.applyDifficulty(this.difficulty, this.combatMode);
     const next = this.combat.bestLock(this.ship, this._fwd);
     if (next !== this.lock) {
       this.lock = next;
       if (next) this.audio.lock();
     }
-    const interval = Math.max(0.09, 0.2 - this.upgrades.weapons * 0.016);
-    if (ctrl.fire && !this.overheated && this.fireCd <= 0) {
-      this.fireCd = interval;
-      this.heat = Math.min(1.3, this.heat + 0.075);
-      if (this.heat >= 1) this.overheated = true;
-      this.combat.firePlasma(this.ship, 8 + this.upgrades.weapons * 1.8);
-      this.audio.plasma();
-      this.shake = Math.min(0.6, this.shake + 0.045);
-    }
-    if (ctrl.missile && this.missileCd <= 0) {
-      if (this.missiles <= 0) this.hud.toast('MISSILE RACK EMPTY');
-      else {
-        this.missiles -= 1;
-        this.missileCd = 0.45;
-        this.combat.fireMissile(this.ship, this.lock, 36 + this.upgrades.weapons * 6);
-        this.audio.missile();
+    const spec = WEAPONS[this.weapon - 1] || WEAPONS[0];
+    const wantFire = ctrl.fire || (this.weapon === 3 && ctrl.missile);
+    if (this.weapon === 3 && ctrl.missile && !ctrl.fire) {
+      this._fireMissile();
+    } else if (wantFire) {
+      if (spec.key === 'pulse' && !this.overheated && this.fireCd <= 0) {
+        this.fireCd = Math.max(0.06, spec.interval - this.upgrades.weapons * 0.006);
+        this.heat = Math.min(1.3, this.heat + spec.heat);
+        if (this.heat >= 1) this.overheated = true;
+        this.combat.firePulse(this.ship, spec.damage + this.upgrades.weapons * 0.8, this.lock);
+        this.audio.plasma();
+        this.shake = Math.min(0.5, this.shake + 0.03);
+        this.ship.muzzle(0, this._desired);
+        this.fx.muzzle(this._desired, this._fwd, new THREE.Color(1.4, 2.1, 2.6));
+      } else if (spec.key === 'plasma' && !this.overheated && this.fireCd <= 0) {
+        this.fireCd = Math.max(0.12, spec.interval - this.upgrades.weapons * 0.012);
+        this.heat = Math.min(1.3, this.heat + spec.heat);
+        if (this.heat >= 1) this.overheated = true;
+        this.combat.firePlasma(this.ship, spec.damage + this.upgrades.weapons * 2.2, this.lock);
+        this.audio.plasma();
+        this.shake = Math.min(0.65, this.shake + 0.06);
+        this.ship.muzzle(0, this._desired);
+        this.fx.muzzle(this._desired, this._fwd, new THREE.Color(0.5, 2.2, 3));
+      } else if (spec.key === 'missile') {
+        this._fireMissile();
+      } else if (spec.key === 'emp') {
+        this._fireEmp();
       }
+    }
+    if (ctrl.missile && this.weapon !== 3) this._fireMissile();
+    if (ctrl.emp) this._fireEmp();
+    for (const b of this.combat.bolts) {
+      if (b.alive && b.kind === 'plasma') this.fx.trail(b.x, b.y, b.z, { r: 0.4, g: 1.6, b: 2.2 });
+    }
+  }
+
+  _fireMissile() {
+    if (this.missileCd > 0) return;
+    if (this.missiles <= 0) {
+      this.hud.toast('MISSILE RACK EMPTY');
+      return;
+    }
+    this.missiles -= 1;
+    this.missileCd = 0.45;
+    this.combat.fireMissile(this.ship, this.lock, 36 + this.upgrades.weapons * 6);
+    this.audio.missile();
+  }
+
+  _fireEmp() {
+    if (this.empCd > 0) return;
+    this.empCd = Math.max(1.4, 2.4 - this.upgrades.weapons * 0.12);
+    const radius = 34 + this.upgrades.weapons * 4 + (this.combatMode ? 6 : 0);
+    const hits = this.combat.fireEmp(this.ship, 20 + this.upgrades.weapons * 4, radius);
+    this.fx.shockwave(this.ship.group.position.clone(), 0.7);
+    this.audio.explosion();
+    this.shake = Math.min(1, this.shake + 0.4);
+    this.heat = Math.min(1.3, this.heat + 0.18);
+    for (const e of hits) {
+      if (e.hp <= 0 && e.alive) {
+        e.alive = false;
+        e.mesh.visible = false;
+        e.respawn = 36;
+        this._onKill(e);
+      } else this._onKill(null, e);
+    }
+    this.hud.toast(hits.length ? `EMP PULSE  ${hits.length} HIT` : 'EMP PULSE');
+  }
+
+  _combatCue() {
+    if (this.mode !== 'fly' || this.ship.dead) {
+      this.combatCue = false;
+      return;
+    }
+    const near = this.combat.nearestHostile(this.ship, this.combatMode ? 360 : 240);
+    const was = this.combatCue;
+    this.combatCue = Boolean(near);
+    if (near && !was && !this.combatMode) {
+      this.hud.toast('HOSTILE IN RANGE — PRESS V / COMBAT');
+      this.hud.radio(`CONTACT — ${near.id}`);
+    }
+  }
+
+  toggleCombat() {
+    if (this.mode !== 'fly' || this.terminalOpen) return;
+    this.combatMode = !this.combatMode;
+    this.hud.toast(this.combatMode ? 'COMBAT MODE' : 'FLIGHT MODE');
+    this.audio.ui();
+  }
+
+  selectWeapon(n) {
+    const id = Math.max(1, Math.min(4, n | 0));
+    this.weapon = id;
+    const spec = WEAPONS[id - 1];
+    this.hud.toast(`${spec.id}  ${spec.name}`);
+    this.audio.ui();
+  }
+
+  setDifficulty(id) {
+    this.difficultyId = DIFFICULTIES[id] ? id : 'easy';
+    this.difficulty = DIFFICULTIES[this.difficultyId];
+    saveDifficulty(this.difficultyId);
+    this.applyDifficulty(this.difficultyId);
+    this._refreshMenu();
+  }
+
+  applyDifficulty(id) {
+    this.difficultyId = DIFFICULTIES[id] ? id : 'easy';
+    this.difficulty = DIFFICULTIES[this.difficultyId];
+    if (this.ship) this.ship.difficulty = this.difficulty;
+    if (this.combat) this.combat.applyDifficulty(this.difficulty, this.combatMode);
+    if (this.sites) {
+      this.sites.wrecks.forEach((w, i) => {
+        w.active = i < this.difficulty.wreckCount;
+        if (w.group) w.group.visible = w.active;
+      });
     }
   }
 
@@ -628,6 +772,17 @@ export class Game {
       this._applyFov(fov, dt);
       this._shake();
       return;
+    }     else if (this.combatMode && this.mode === 'fly') {
+      this._desired.copy(pos).addScaledVector(this._fwd, -16);
+      this._desired.y += 8.6;
+      this._look.copy(pos).addScaledVector(this._fwd, 28);
+      this._look.y += 2.2;
+      const tgt = this.lock && this.lock.alive ? this.lock : this.combat.nearestHostile(this.ship, 340);
+      if (tgt) {
+        this._nose.set(tgt.x + (tgt.vx || 0) * 0.28, tgt.y + 0.6, tgt.z + (tgt.vz || 0) * 0.28);
+        this._look.lerp(this._nose, 0.58);
+      }
+      fov = 70;
     } else if (this.cameraMode === 2) {
       this._desired.copy(pos).addScaledVector(this._fwd, -24);
       this._desired.y += 72;
@@ -742,6 +897,9 @@ export class Game {
     if (key === 'he3') return 1 + clamp((50 - colony.power) / 28, 0, 2.2);
     if (key === 'meds') return 1 + clamp((48 - colony.supplies) / 30, 0, 1.8);
     if (key === 'ice') return colony.variant === 1 || colony.variant === 4 ? 1.65 : 0.9;
+    if (key === 'titanium') return colony.variant === 4 || colony.variant === 6 ? 1.45 : 1;
+    if (key === 'shield') return 1.1;
+    if (key === 'relic') return colony.variant === 7 ? 1.7 : 1.05;
     return 1;
   }
 
@@ -754,7 +912,7 @@ export class Game {
   }
 
   cargoUsed() {
-    return this.cargo.o2 + this.cargo.water + this.cargo.he3 + this.cargo.ice + this.cargo.meds;
+    return cargoSum(this.cargo);
   }
 
   cargoCap() {
@@ -794,7 +952,11 @@ export class Game {
       he3: { o2: 0, power: 16, supplies: 1, score: 70, pay: 26 },
       ice: { o2: 0, power: 9, supplies: 2, score: 40, pay: 12 },
       meds: { o2: 5, power: 1, supplies: 13, score: 64, pay: 20 },
+      titanium: { o2: 0, power: 2, supplies: 6, score: 36, pay: 16 },
+      shield: { o2: 0, power: 8, supplies: 2, score: 44, pay: 18 },
+      relic: { o2: 1, power: 6, supplies: 4, score: 80, pay: 28 },
     }[key];
+    if (!table) return;
     const before = Math.min(c.o2, c.power, c.supplies);
     const failed = c.o2 <= 0 || c.power <= 0 || c.supplies <= 0;
     this.cargo[key] -= 1;
@@ -891,7 +1053,11 @@ export class Game {
     this.terminalOpen = false;
     this.helpOpen = false;
     this.hud.setPlaying(true);
+    this.applyDifficulty(this.difficultyId);
+    this.combatMode = false;
+    if (!load) this.weapon = 1;
     this.hud.radio('DROP COMMENCING — YOU HAVE THE BALL');
+    this.hud.radio(`${this.difficulty.name} FLIGHT ASSIST`);
     if (worst) this.hud.radio(`PRIORITY — ${worst.name} — ${this.needText(worst)}`);
     this.hud.toast('HOVER LOCK ON');
     this._showTouchHint();
@@ -945,16 +1111,21 @@ export class Game {
     for (const snap of this.wreckSnap) {
       const w = this.sites.wrecks.find((item) => item.id === snap.id);
       w.ice = snap.ice;
+      w.loot = { ...(snap.loot || { ice: snap.ice }) };
       w.salvaged = false;
       w.salvageTime = 0;
-      w.crystals.visible = true;
+      if (w.crystals) w.crystals.visible = true;
     }
     this.score = 0;
     this.credits = 320;
-    this.cargo = { o2: 6, water: 2, he3: 0, ice: 0, meds: 2 };
+    this.cargo = { ...emptyCargo(), o2: 6, water: 2, meds: 2 };
+    this.weapon = 1;
+    this.combatMode = false;
+    this.empCd = 0;
     for (const key of Object.keys(this.upgrades)) this.upgrades[key] = 0;
+    this.applyDifficulty(this.difficultyId);
     this.ship.recompute(false);
-    this.ship.hull = this.ship.hullMax;
+    this.ship.hull = this.ship.hullMax
     this.ship.shield = this.ship.shieldMax;
     this.ship.dead = false;
     this.ship.invuln = 1.2;
@@ -970,7 +1141,7 @@ export class Game {
       e.z = e.home[1];
       e.patrol[0] = e.home[0];
       e.patrol[1] = e.home[1];
-      e.y = this.terrain.heightAt(e.x, e.z) + (e.kind === 'drone' ? 16 : 9);
+      e.y = this.terrain.heightAt(e.x, e.z) + (e.kind === 'drone' ? 24 : 12);
       e.mesh.visible = true;
       e.mesh.position.set(e.x, e.y, e.z);
     }
@@ -1009,7 +1180,10 @@ export class Game {
         const saved = data.wrecks[w.id];
         if (!saved) continue;
         w.ice = num(saved.ice, w.ice);
-        w.salvaged = Boolean(saved.salvaged) || w.ice <= 0;
+        if (saved.loot) w.loot = { ...w.loot, ...saved.loot };
+        else if (Number.isFinite(saved.ice)) w.loot = { ...(w.loot || {}), ice: saved.ice };
+        const remain = CARGO_KEYS.reduce((n, key) => n + ((w.loot && w.loot[key]) || 0), 0);
+        w.salvaged = Boolean(saved.salvaged) || remain <= 0;
       }
     }
     if (Number.isFinite(data.x) && Number.isFinite(data.z)) {
@@ -1020,6 +1194,8 @@ export class Game {
       this.ship.landed = false;
     }
     if (data.waypointId) this.waypointId = data.waypointId;
+    if (data.difficulty) this.applyDifficulty(data.difficulty);
+    if (data.weapon) this.weapon = clamp(num(data.weapon, 1), 1, 4);
   }
 
   saveGame() {
@@ -1029,7 +1205,7 @@ export class Game {
       colonies[c.id] = { o2: c.o2, power: c.power, supplies: c.supplies, stock: c.stock };
     }
     const wrecks = {};
-    for (const w of this.sites.wrecks) wrecks[w.id] = { ice: w.ice, salvaged: w.salvaged };
+    for (const w of this.sites.wrecks) wrecks[w.id] = { ice: w.ice, salvaged: w.salvaged, loot: w.loot };
     writeSave({
       score: this.score,
       highScore: this.highScore,
@@ -1048,6 +1224,8 @@ export class Game {
       stats: this.stats,
       waypointId: this.waypointId,
       missionTime: this.missionTime,
+      difficulty: this.difficultyId,
+      weapon: this.weapon,
     });
   }
 
@@ -1057,6 +1235,11 @@ export class Game {
     btn.disabled = !save;
     const hi = Math.max(this.highScore, save ? num(save.highScore, 0) : 0, save ? num(save.score, 0) : 0);
     document.getElementById('menu-score').textContent = `HIGH SCORE ${String(hi).padStart(6, '0')}`;
+    document.querySelectorAll('[data-diff]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.diff === this.difficultyId);
+    });
+    const blurb = document.getElementById('diff-blurb');
+    if (blurb) blurb.textContent = this.difficulty.blurb;
     this.hud.syncChrome(this);
   }
 
@@ -1065,6 +1248,12 @@ export class Game {
     return {
       get ready() { return game.ready; },
       launch: () => game.startMission(false),
+      setDifficulty: (id) => game.setDifficulty(id),
+      combat: (on) => {
+        if (typeof on === 'boolean') game.combatMode = on;
+        else game.toggleCombat();
+      },
+      weapon: (n) => game.selectWeapon(n),
       setPose: (x, y, z, yaw = 0, pitch = 0) => {
         game.mode = 'fly';
         game.paused = false;
@@ -1138,7 +1327,12 @@ export class Game {
         enemies: game.combat.enemies.map((e) => ({
           id: e.id, kind: e.kind, x: e.x, y: e.y, z: e.z, alive: e.alive, hp: e.hp,
         })),
-        wrecks: game.sites.wrecks.map((w) => ({ id: w.id, name: w.name, x: w.x, z: w.z, ice: w.ice, salvaged: w.salvaged })),
+        difficulty: game.difficultyId,
+        combatMode: game.combatMode,
+        weapon: game.weapon,
+        wrecks: game.sites.wrecks.filter((w) => w.active !== false).map((w) => ({
+          id: w.id, name: w.name, kind: w.kind, x: w.x, z: w.z, ice: w.ice, loot: w.loot, salvaged: w.salvaged,
+        })),
         earth: game.sky.earth.position.toArray(),
         glErrors: game.glErrors.slice(),
         terminal: game.terminalOpen,

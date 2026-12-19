@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-const MAX = 520;
+const MAX = 760;
 
 function flashTexture() {
   const c = document.createElement('canvas');
@@ -52,7 +52,7 @@ export class FX {
           vColor = color;
           vAlpha = aAlpha;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize * clamp(220.0 / -mv.z, 0.0, 8.0);
+          gl_PointSize = aSize * clamp(260.0 / -mv.z, 0.0, 11.0);
           gl_Position = projectionMatrix * mv;
         }
       `,
@@ -134,25 +134,50 @@ export class FX {
   }
 
   dust(x, y, z, vx, vz, amount) {
-    const n = Math.min(6, 1 + (amount * 4) | 0);
+    const n = Math.min(10, 2 + (amount * 6) | 0);
     for (let i = 0; i < n; i++) {
       this.spawn(
-        x + (Math.random() - 0.5) * 3.5,
-        y + Math.random() * 0.4,
-        z + (Math.random() - 0.5) * 3.5,
-        vx * 0.15 + (Math.random() - 0.5) * 4,
-        1.5 + Math.random() * 3.5,
-        vz * 0.15 + (Math.random() - 0.5) * 4,
-        0.45 + Math.random() * 0.45,
-        5 + Math.random() * 6,
-        0.72, 0.68, 0.58,
+        x + (Math.random() - 0.5) * 4.2,
+        y + Math.random() * 0.5,
+        z + (Math.random() - 0.5) * 4.2,
+        vx * 0.18 + (Math.random() - 0.5) * 5.5,
+        1.8 + Math.random() * 4.2,
+        vz * 0.18 + (Math.random() - 0.5) * 5.5,
+        0.55 + Math.random() * 0.55,
+        6 + Math.random() * 8,
+        0.78, 0.72, 0.6,
       );
     }
   }
 
+  muzzle(pos, dir, color = new THREE.Color(1.6, 2.1, 2.6)) {
+    this.burst(pos, 8, 10, 0.12, 7, color, 0.2);
+    for (const f of this.flashes) {
+      if (f.life > 0) continue;
+      f.life = 0.08;
+      f.max = 0.08;
+      f.scale = 3.4;
+      f.sprite.visible = true;
+      f.sprite.position.copy(pos);
+      f.material.color.copy(color);
+      f.material.opacity = 1;
+      break;
+    }
+  }
+
+  trail(x, y, z, color) {
+    this.spawn(x, y, z, 0, 0, 0, 0.18, 4.5, color.r, color.g, color.b);
+  }
+
+  shockwave(pos, scale = 1) {
+    this.burst(pos, 36, 22 * scale, 0.55, 12 * scale, new THREE.Color(0.6, 1.7, 2.6), 1.2);
+    this.explode(pos, 0.85 * scale, new THREE.Color(0.7, 1.8, 2.8));
+  }
+
   explode(pos, scale = 1, color = new THREE.Color(2.4, 1.15, 0.45)) {
-    this.burst(pos, 28, 18 * scale, 0.7, 14 * scale, color, 4);
-    this.burst(pos, 12, 8 * scale, 0.9, 10 * scale, new THREE.Color(0.9, 0.95, 1.0), 2);
+    this.burst(pos, 38, 22 * scale, 0.75, 16 * scale, color, 5);
+    this.burst(pos, 16, 10 * scale, 0.95, 12 * scale, new THREE.Color(0.9, 0.95, 1.0), 2);
+    this.burst(pos, 10, 6 * scale, 1.1, 18 * scale, new THREE.Color(1.4, 0.7, 0.25), 1);
     for (const f of this.flashes) {
       if (f.life > 0) continue;
       f.life = 0.45;

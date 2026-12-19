@@ -1,9 +1,13 @@
 export function prefersTouchUi() {
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const fine = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
   const points = navigator.maxTouchPoints || 0;
   const narrow = Math.min(window.innerWidth || 0, window.innerHeight || 0) <= 820
     || (window.innerWidth || 0) <= 900;
-  return Boolean(coarse || points > 0 || narrow);
+  if (coarse) return true;
+  if (narrow && (points > 0 || !fine)) return true;
+  if ((window.innerWidth || 0) <= 900) return true;
+  return false;
 }
 
 export class Input {
@@ -41,7 +45,7 @@ export class Input {
 
   _uiTarget(target) {
     return Boolean(target && target.closest && target.closest(
-      'button, a, input, .stick, .stick-zone, .look-zone, .touch-actions, #touch, #terminal, #map-screen, #menu, #help, #pause-screen',
+      'button, a, input, .stick, .stick-zone, .look-zone, .touch-actions, #touch, #weapon-bar, #terminal, #map-screen, #menu, #help, #pause-screen',
     ));
   }
 
