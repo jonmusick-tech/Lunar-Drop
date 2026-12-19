@@ -49,9 +49,25 @@ export class AudioBus {
     const ctx = new Ctx();
     this.ctx = ctx;
     const master = ctx.createGain();
-    master.gain.value = this.muted ? 0 : 0.9;
-    master.connect(ctx.destination);
+    master.gain.value = this.muted ? 0 : 0.72;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18;
+    comp.knee.value = 14;
+    comp.ratio.value = 3.4;
+    comp.attack.value = 0.008;
+    comp.release.value = 0.16;
+    const limit = ctx.createDynamicsCompressor();
+    limit.threshold.value = -3;
+    limit.knee.value = 2;
+    limit.ratio.value = 16;
+    limit.attack.value = 0.002;
+    limit.release.value = 0.06;
+    master.connect(comp);
+    comp.connect(limit);
+    limit.connect(ctx.destination);
     this.master = master;
+    this.comp = comp;
+    this.limit = limit;
 
     const bufferSize = ctx.sampleRate * 2;
     const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
@@ -96,7 +112,7 @@ export class AudioBus {
     this.subGain.connect(master);
 
     this.musicGain = ctx.createGain();
-    this.musicGain.gain.value = this.musicOn ? 1 : 0.0001;
+    this.musicGain.gain.value = this.musicOn ? 0.28 : 0.0001;
     this.musicGain.connect(master);
 
     try {
@@ -140,8 +156,8 @@ export class AudioBus {
   _syncGains() {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.9, t, 0.04);
-    if (this.musicGain) this.musicGain.gain.setTargetAtTime(this.musicOn && !this.muted ? 1 : 0.0001, t, 0.08);
+    if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.72, t, 0.04);
+    if (this.musicGain) this.musicGain.gain.setTargetAtTime(this.musicOn && !this.muted ? 0.28 : 0.0001, t, 0.08);
     if (this.score) this.score.setMuted(!this.musicOn || this.muted);
   }
 
@@ -152,9 +168,9 @@ export class AudioBus {
   engine(amount, speed) {
     if (!this.ctx || !this.engineGain) return;
     const t = this.ctx.currentTime;
-    this.engineGain.gain.setTargetAtTime(Math.max(0, amount) * 0.24, t, 0.08);
-    this.subGain.gain.setTargetAtTime(Math.max(0, amount) * 0.12, t, 0.08);
-    this.hissGain.gain.setTargetAtTime(Math.min(0.05, speed * 0.0004), t, 0.1);
+    this.engineGain.gain.setTargetAtTime(Math.max(0, amount) * 0.14, t, 0.08);
+    this.subGain.gain.setTargetAtTime(Math.max(0, amount) * 0.07, t, 0.08);
+    this.hissGain.gain.setTargetAtTime(Math.min(0.03, speed * 0.00025), t, 0.1);
   }
 
   tick() {
@@ -200,7 +216,8 @@ export class AudioBus {
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
     n.buffer = buf;
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.12, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.07, t + 0.016);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
     const f = this.ctx.createBiquadFilter();
     f.type = 'highpass';
@@ -255,7 +272,8 @@ export class AudioBus {
     o.frequency.setValueAtTime(92, t);
     o.frequency.exponentialRampToValueAtTime(38, t + 0.28);
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.2, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.12, t + 0.018);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.36);
     o.connect(g);
     g.connect(this.master);
@@ -278,7 +296,8 @@ export class AudioBus {
     f.frequency.setValueAtTime(1400, t);
     f.frequency.exponentialRampToValueAtTime(120, t + 0.4);
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.32, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.16, t + 0.018);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
     src.connect(f);
     f.connect(g);
@@ -303,5 +322,16 @@ export class AudioBus {
 
   hit() {
     this.tone(180, 0.1, 'triangle', 0.04, 600);
+  }
+
+  genesis() {
+    this.tone(392, 0.18, 'sine', 0.045, 1800);
+    setTimeout(() => this.tone(523, 0.2, 'triangle', 0.04, 2200), 110);
+    setTimeout(() => this.tone(784, 0.28, 'sine', 0.038, 2600), 230);
+    setTimeout(() => this.tone(1046, 0.34, 'triangle', 0.03, 2800), 360);
+  }
+
+  cutter() {
+    this.tone(1480, 0.06, 'sawtooth', 0.025, 3200);
   }
 }

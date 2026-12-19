@@ -281,6 +281,7 @@ function wreckMats() {
       color: 0x1a2838, metalness: 0.55, roughness: 0.32, emissive: 0x102030, emissiveIntensity: 0.45,
     }),
     ice: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 2.4, 2.8), toneMapped: false }),
+    genesis: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.7, 2.15, 0.55), toneMapped: false }),
   };
 }
 
@@ -359,6 +360,15 @@ function buildWreck(wreck, rngRot) {
   }
   group.add(crystals);
 
+  const genesis = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.72, 0),
+    mats.genesis,
+  );
+  genesis.position.set(0.15, 1.35, -0.2);
+  genesis.rotation.set(0.4, 0.7, 0.2);
+  genesis.visible = Boolean(wreck.loot && wreck.loot.genesis);
+  group.add(genesis);
+
   const smoke = new THREE.Mesh(
     new THREE.SphereGeometry(0.55, 8, 8),
     new THREE.MeshBasicMaterial({
@@ -398,19 +408,24 @@ function buildWreck(wreck, rngRot) {
   group.add(light);
   wreck.group = group;
   wreck.crystals = crystals;
+  wreck.genesisMesh = genesis;
   wreck.light = light;
   wreck.beam = beam;
   wreck.cap = cap;
   wreck.smoke = smoke;
   wreck.beaconColor = beaconColor;
+  wreck.impactFlash = 0;
   return group;
 }
 
 export class Sites {
   constructor(scene, data) {
+    this.scene = scene;
+    this.terrain = data;
     this.colonies = data.colonies;
     this.wrecks = data.wrecks;
     this.waypoint = null;
+    this.respawnSeq = 0;
     this._cam = new THREE.Vector3();
     for (const c of this.colonies) scene.add(buildColony(c));
     this.wrecks.forEach((w, i) => scene.add(buildWreck(w, i * 0.7)));
@@ -462,57 +477,154 @@ export class Sites {
     return best;
   }
 
+  nearestFailedColony(x, z, range) {
+    let best = null;
+    let bestD = range;
+    for (const c of this.colonies) {
+      if (c.stabilized) continue;
+      const failed = c.failed || c.o2 <= 0 || c.power <= 0 || c.supplies <= 0;
+      if (!failed || c.plundered) continue;
+      const d = Math.hypot(x - c.x, z - c.z);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  liveWreckCount() {
+    let n = 0;
+    for (const w of this.wrecks) {
+      if (w.active !== false && !w.salvaged && !w.darkSide) n += 1;
+    }
+    return n;
+  }
+
+  restyleWreck(wreck) {
+    if (!wreck.group) return;
+    wreck.group.position.set(wreck.x, wreck.groundY, wreck.z);
+    wreck.group.visible = wreck.active !== false;
+    if (wreck.genesisMesh) wreck.genesisMesh.visible = Boolean(wreck.loot && wreck.loot.genesis) && !wreck.salvaged;
+    if (wreck.crystals) wreck.crystals.visible = !wreck.salvaged;
+  }
+
+  spawnFreshWreck(rng = Math.random) {
+    const pool = this.wrecks.filter((w) => !w.darkSide && (w.salvaged || w.active === false));
+    const wreck = pool[0] || this.wrecks.find((w) => !w.darkSide);
+    if (!wreck) return null;
+    let x = 0;
+    let z = 0;
+    for (let guard = 0; guard < 70; guard++) {
+      const ang = rng() * Math.PI * 2;
+      const rad = 160 + rng() * 1180;
+      x = Math.cos(ang) * rad;
+      z = Math.sin(ang) * rad;
+      const nearColony = this.colonies.some((c) => Math.hypot(c.x - x, c.z - z) < 120);
+      const nearWreck = this.wrecks.some((w) => w !== wreck && w.active !== false && !w.salvaged && Math.hypot(w.x - x, w.z - z) < 130);
+      if (!nearColony && !nearWreck) break;
+    }
+    const kinds = ['hauler', 'satellite', 'rover', 'pod', 'crystal'];
+    const kind = kinds[this.respawnSeq % kinds.length];
+    this.respawnSeq += 1;
+    const loot = kind === 'crystal'
+      ? { ice: 3 + Math.floor(rng() * 3), relic: 1 }
+      : kind === 'hauler'
+        ? { titanium: 3, he3: 1, ice: 1 }
+        : kind === 'satellite'
+          ? { relic: 1, titanium: 1, ice: 1 }
+          : kind === 'rover'
+            ? { titanium: 2, meds: 1, he3: 1 }
+            : { meds: 2, water: 2, o2: 1 };
+    if (kind === 'crystal' || rng() > 0.78) loot.genesis = 1;
+    wreck.kind = kind;
+    wreck.name = `IMPACT ${String(this.respawnSeq).padStart(2, '0')}`;
+    wreck.x = x;
+    wreck.z = z;
+    wreck.groundY = this.terrain.heightAt(x, z);
+    wreck.loot = loot;
+    wreck.ice = loot.ice || 0;
+    wreck.salvaged = false;
+    wreck.salvageTime = 0;
+    wreck.active = true;
+    wreck.fresh = true;
+    wreck.impactFlash = 2.4;
+    this.restyleWreck(wreck);
+    return wreck;
+  }
+
   update(dt, camera, decay) {
     const t = performance.now() * 0.001;
     this._cam.copy(camera.position);
     for (const c of this.colonies) {
-      if (decay) {
+      if (c.stabilized) {
+        c.o2 = 100;
+        c.power = 100;
+        c.supplies = 100;
+        c.failed = false;
+        c.distress = 0;
+      } else if (decay) {
         c.o2 = Math.max(0, c.o2 - c.rates.o2 * dt);
         c.power = Math.max(0, c.power - c.rates.power * dt);
         c.supplies = Math.max(0, c.supplies - c.rates.supplies * dt);
       }
       const vital = Math.min(c.o2, c.power, c.supplies);
-      c.distress = clamp(1 - vital / 100, 0, 1);
-      c.failed = vital <= 0;
+      c.distress = c.stabilized ? 0 : clamp(1 - vital / 100, 0, 1);
+      c.failed = !c.stabilized && vital <= 0;
       const pulse = 0.5 + 0.5 * Math.sin(t * (1.2 + c.distress * 7) + c.x);
       c.domeMat.uniforms.uCam.value.copy(this._cam);
-      c.domeMat.uniforms.uDistress.value = c.distress;
+      c.domeMat.uniforms.uDistress.value = c.stabilized ? 0 : c.distress;
       c.domeMat.uniforms.uPulse.value = pulse;
       const dist = Math.hypot(camera.position.x - c.x, camera.position.z - c.z);
       const near = dist < 260;
       const healthy = new THREE.Color(c.accent);
       const bad = new THREE.Color(0xff2a18);
-      const col = healthy.clone().lerp(bad, c.distress);
-      c.beacon.material.color.copy(col).multiplyScalar(c.failed ? 0.4 : 1.6 + pulse * c.distress);
+      const stable = new THREE.Color(0.35, 1.85, 0.72);
+      const gold = new THREE.Color(1.7, 1.35, 0.35);
+      const col = c.stabilized
+        ? stable.clone().lerp(gold, 0.45 + pulse * 0.2)
+        : healthy.clone().lerp(bad, c.distress);
+      if (c.stabilized) c.domeMat.uniforms.uColor.value.copy(stable).lerp(gold, 0.4);
+      else c.domeMat.uniforms.uColor.value.set(c.accent);
+      c.beacon.material.color.copy(col).multiplyScalar(c.failed ? 0.4 : c.stabilized ? 2.1 + pulse * 0.4 : 1.6 + pulse * c.distress);
       c.light.color.copy(col);
       c.beaconLight.color.copy(col);
-      c.light.intensity = near ? (c.failed ? 4 : 36 * (1 - c.distress * 0.45)) : 0;
-      c.beaconLight.intensity = near ? (c.failed ? 6 * pulse : 18 + pulse * 10) : (c.distress > 0.45 ? 10 : 0);
+      c.light.intensity = near ? (c.failed ? 4 : c.stabilized ? 42 : 36 * (1 - c.distress * 0.45)) : 0;
+      c.beaconLight.intensity = near ? (c.failed ? 6 * pulse : c.stabilized ? 22 + pulse * 8 : 18 + pulse * 10) : (c.distress > 0.45 ? 10 : 0);
       const screen = clamp(dist * 0.045, 8, 26);
       c.label.scale.set(screen * 4, screen, 1);
       if (c.padMats) {
         const aligned = dist < 80;
-        c.padMats.disc.emissive.set(aligned ? 0x39ffb0 : c.accent);
-        c.padMats.disc.emissiveIntensity = aligned ? 0.45 : 0.16 + c.distress * 0.3;
+        c.padMats.disc.emissive.set(c.stabilized ? 0x7dffb0 : aligned ? 0x39ffb0 : c.accent);
+        c.padMats.disc.emissiveIntensity = c.stabilized ? 0.62 : aligned ? 0.45 : 0.16 + c.distress * 0.3;
       }
     }
     for (const w of this.wrecks) {
       const live = w.active !== false && !w.salvaged;
       if (w.group) w.group.visible = w.active !== false;
+      if (w.impactFlash > 0) w.impactFlash = Math.max(0, w.impactFlash - dt);
       if (live) {
         w.crystals.rotation.y += dt * 0.6;
         w.crystals.visible = true;
+        if (w.genesisMesh) {
+          w.genesisMesh.visible = Boolean(w.loot && w.loot.genesis);
+          w.genesisMesh.rotation.y += dt * 1.4;
+          w.genesisMesh.position.y = 1.35 + Math.sin(t * 2.4 + w.x) * 0.12;
+        }
         const d = Math.hypot(camera.position.x - w.x, camera.position.z - w.z);
         const pulse = 0.55 + 0.45 * Math.sin(t * 3.2 + w.x);
-        w.light.intensity = d < 420 ? 10 + pulse * 10 : 4;
+        const flash = w.impactFlash > 0 ? 1.8 + w.impactFlash : 1;
+        w.light.intensity = (d < 420 ? 10 + pulse * 10 : 4) * flash;
         if (w.beam) {
           w.beam.visible = true;
-          w.beam.material.opacity = 0.22 + pulse * 0.28;
+          w.beam.material.opacity = (0.22 + pulse * 0.28) * (w.darkSide ? 1.25 : 1) * flash;
           w.beam.rotation.y += dt * 0.4;
+          if (w.loot && w.loot.genesis) w.beam.material.color.setRGB(1.6, 2.0, 0.45);
+          else if (w.darkSide) w.beam.material.color.setRGB(1.8, 0.55, 0.25);
         }
         if (w.cap) {
           w.cap.visible = true;
-          w.cap.scale.setScalar(0.9 + pulse * 0.25);
+          w.cap.scale.setScalar((0.9 + pulse * 0.25) * flash);
         }
         if (w.smoke) {
           w.smoke.position.y = 1.5 + Math.sin(t * 1.4 + w.z) * 0.25;
@@ -520,6 +632,7 @@ export class Sites {
         }
       } else {
         if (w.crystals) w.crystals.visible = false;
+        if (w.genesisMesh) w.genesisMesh.visible = false;
         if (w.light) w.light.intensity = 0;
         if (w.beam) w.beam.visible = false;
         if (w.cap) w.cap.visible = !w.salvaged && w.active !== false;

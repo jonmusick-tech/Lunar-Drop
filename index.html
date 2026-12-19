@@ -6,8 +6,8 @@
     <meta name="theme-color" content="#05070b" />
     <title>LUNAR DROP 2088</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2305070b'/%3E%3Ccircle cx='16' cy='16' r='8' fill='none' stroke='%235ee7ff' stroke-width='2'/%3E%3Ccircle cx='22' cy='11' r='3' fill='%23ffb15a'/%3E%3C/svg%3E" />
-    <script type="module" crossorigin src="./assets/index-DAQpjjID.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-yzWh2aVG.css">
+    <script type="module" crossorigin src="./assets/index-B_4VGql1.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-B_RCwrkh.css">
   </head>
   <body>
     <canvas id="c"></canvas>
@@ -46,6 +46,7 @@
           <li><kbd>V</kbd> combat mode</li>
           <li><kbd>F</kbd> fire <kbd>T</kbd> tractor</li>
           <li><kbd>C</kbd> camera <kbd>M</kbd> map</li>
+          <li><kbd>E</kbd> hover / EVA plunder</li>
         </ul>
         <p class="fine touch-menu-hint">Phone: left stick flies · drag the right side to steer · COMBAT · weapons 1–4 · FIRE · TRACTOR</p>
         <p class="fine">An original lunar rescue sim. Free. No ads. No third-party marks.</p>
@@ -58,6 +59,7 @@
         <div class="brand-mini">
           <strong>LUNAR DROP 2088</strong>
           <span id="mission-line">VESPER SECTOR</span>
+          <span id="stabilize-line">0 / 8 COLONIES STABILIZED</span>
         </div>
         <div id="warning"></div>
         <div class="meters">
@@ -69,9 +71,15 @@
       </header>
 
       <div id="radio"></div>
+      <div id="sphere-radar" class="sphere-radar" aria-hidden="true">
+        <canvas id="radar" width="180" height="180"></canvas>
+        <span id="hover-ind">HOVER</span>
+      </div>
+      <div id="colony-health" hidden></div>
       <canvas id="compass" width="520" height="42"></canvas>
 
       <div id="crosshair" aria-hidden="true"><b></b><b></b><i></i><i></i><i></i><i></i></div>
+      <div id="hit-marker" hidden></div>
       <div id="lead-reticle" hidden></div>
       <div id="lock" hidden>
         <span id="lock-meta">DRN · 000m</span>
@@ -85,10 +93,6 @@
       <div id="fatal" hidden>HULL FAILURE</div>
 
       <footer class="bottom">
-        <div class="panel radar-wrap">
-          <canvas id="radar" width="180" height="180"></canvas>
-          <span id="hover-ind">HOVER</span>
-        </div>
         <div class="panel flight-readout">
           <div><label>ALT</label><b id="alt-val">0</b><small>m</small></div>
           <div><label>SPD</label><b id="spd-val">0</b><small>m/s</small></div>
@@ -130,7 +134,8 @@
           <canvas id="map-canvas" width="720" height="720"></canvas>
           <div id="map-list"></div>
         </div>
-        <p class="fine">Select a dome to drop a nav beam. Flight is held while the grid is open. Cyan squares are salvage wrecks.</p>
+        <p class="fine">Select a dome to drop a nav beam. Flight is held while the grid is open. Cyan squares are salvage wrecks. Gold diamonds mark Genesis Crystal sites. STABILIZED domes stay locked at 100%.</p>
+        <p id="map-stabilize" class="fine">0 / 8 COLONIES STABILIZED</p>
       </div>
     </div>
 
@@ -165,18 +170,21 @@
             <p><kbd>T</kbd> tractor beam on wrecks, or land beside them. Phone: TRACTOR pulses in range — hold or tap to pull</p>
             <p>Phone: TILT toggles optional accelerometer steering. COMBAT, CAM, MAP, TOUCH, AUDIO, and ? stay on the top bar. AUDIO cycles music + SFX, SFX only, and muted</p>
             <p>Follow the colored light beams to crashed haulers, sats, rovers, pods, and crystal sites</p>
+            <p>Land beside a wreck or failed dome and press <kbd>E</kbd> for EVA SPACEWALK — PLUNDER</p>
           </section>
           <section>
             <h3>ICE vs WATER</h3>
             <p><b>ICE CRYSTALS</b> are rare exotic mission and reactor cores salvaged from surface wrecks. They are not drinking water.</p>
             <p><b>WATER</b> is the bulk colony life-support trade commodity: drums for hydroponics, drinking stores, and dome reserves.</p>
+            <p><b>GENESIS CRYSTALS</b> are rare gold-emerald cores from high-value wrecks, Dark Side meteor sites, and plundered ruins. Install one at a colony to permanently restore it.</p>
             <p>Titanium, He-3 cells, med-pods, shield cores, and tech relics also sell at colonies. Med-pods patch hull; shield cores recharge the barrier.</p>
           </section>
           <section>
-            <h3>COLONIES</h3>
-            <p>Domes lose O2, power, and supplies in real time</p>
+            <h3>COLONIES &amp; VICTORY</h3>
+            <p>Domes lose O2, power, and supplies in real time unless a Genesis Core is installed</p>
             <p>Land on the lit pad to open the terminal</p>
             <p>Sell salvage, buy what a dying dome needs, then hit RELIEF</p>
+            <p>Stabilize all 8 colonies to complete LUNAR RESCUE</p>
             <p><kbd>M</kbd> map in flight · terminal when docked</p>
             <p><kbd>P</kbd> pause · progress saves on this browser</p>
           </section>
@@ -214,6 +222,20 @@
         <button type="button" data-touch="fire">FIRE</button>
         <button type="button" data-touch="tractor" id="touch-tractor">TRACTOR</button>
         <button type="button" data-touch="land" id="touch-land" hidden>LAND / DOCK</button>
+        <button type="button" data-touch="eva" id="touch-eva" hidden>EVA SPACEWALK — PLUNDER</button>
+      </div>
+    </div>
+
+    <div id="victory" class="modal" hidden>
+      <div class="menu-card">
+        <p class="eyebrow">MARE VESPER SECURED</p>
+        <h2>LUNAR RESCUE COMPLETE — VICTORY</h2>
+        <p id="victory-stats" class="tag"></p>
+        <p id="victory-score" class="meta">HIGH SCORE 000000</p>
+        <div class="menu-actions">
+          <button type="button" id="btn-freeroam">KEEP FLYING (FREE ROAM)</button>
+          <button type="button" id="btn-new-mission">NEW MISSION</button>
+        </div>
       </div>
     </div>
 

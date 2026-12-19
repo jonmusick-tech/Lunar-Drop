@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { EARTH_POS, HALF, SEED, SEG, SUN_DIR, TILE, WORLD, WRECK_TYPES } from './config.js';
+import {
+  EARTH_POS, HALF, MOON_CURVE_R, PLAY_RADIUS, SEED, SEG, SUN_DIR, TILE, WORLD, WRECK_TYPES, moonCurve,
+} from './config.js';
 import { clamp, fbm, hash2, lerp, mulberry32, ridged, smoothstep } from './noise.js';
 
 const COLONY_DEFS = [
@@ -135,6 +137,9 @@ function planColonies() {
       padZ: p.z + oz * 36,
       groundY: 0,
       distress: 0,
+      failed: false,
+      stabilized: false,
+      plundered: false,
     };
   });
 }
@@ -157,6 +162,8 @@ function planWrecks(rng, colonies) {
     const loot = { ...type.loot };
     if (type.key === 'crystal') loot.ice = 3 + Math.floor(rng() * 4);
     if (type.key === 'hauler' && rng() > 0.45) loot.ice = (loot.ice || 0) + 1;
+    const highValue = type.key === 'crystal' || type.key === 'satellite' || type.key === 'hauler';
+    if (highValue && rng() > (type.key === 'crystal' ? 0.58 : 0.82)) loot.genesis = 1;
     wrecks.push({
       id: `wreck-${i}`,
       name: WRECK_NAMES[i],
@@ -169,6 +176,30 @@ function planWrecks(rng, colonies) {
       salvaged: false,
       salvageTime: 0,
       active: true,
+      darkSide: false,
+      fresh: false,
+    });
+  }
+  const darkNames = ['DARK METEOR NYX', 'TERMINATOR SHARD', 'UMBRA CORE'];
+  for (let i = 0; i < 3; i++) {
+    const ang = -0.55 + i * 0.72 + rng() * 0.18;
+    const rad = PLAY_RADIUS + 28 + rng() * 70;
+    const x = Math.cos(ang) * rad;
+    const z = Math.sin(ang) * rad;
+    wrecks.push({
+      id: `dark-${i}`,
+      name: darkNames[i],
+      kind: 'crystal',
+      x,
+      z,
+      groundY: 0,
+      loot: { ice: 3, relic: 1, genesis: 1, titanium: 2 },
+      ice: 3,
+      salvaged: false,
+      salvageTime: 0,
+      active: true,
+      darkSide: true,
+      fresh: false,
     });
   }
   return wrecks;
@@ -444,7 +475,7 @@ export function createTerrain() {
   const colonies = planColonies();
   const craters = makeCraters(rng, colonies);
   const wrecks = planWrecks(rng, colonies);
-  const raw = (x, z) => macro(x, z, craters);
+  const raw = (x, z) => macro(x, z, craters) + moonCurve(x, z);
   for (const c of colonies) c.groundY = raw(c.x, c.z);
   for (const w of wrecks) w.groundY = raw(w.x, w.z);
 
@@ -461,7 +492,7 @@ export function createTerrain() {
       if (d < 18) h = lerp(h, w.groundY, smoothstep(18, 7, d) * 0.7);
     }
     const edge = Math.max(Math.abs(x), Math.abs(z)) / HALF;
-    if (edge > 0.8) h = lerp(h, -220, smoothstep(0.8, 1.02, edge) ** 2);
+    if (edge > 0.8) h = lerp(h, -220 + moonCurve(x, z), smoothstep(0.8, 1.02, edge) ** 2);
     return h;
   };
 
@@ -470,5 +501,13 @@ export function createTerrain() {
   const rocks = buildRocks(heightAt, craters, colonies, rng);
   const mapCanvas = buildMap(heightAt);
   const abyss = buildAbyss();
-  return { mesh, rocks, abyss, heightAt, colonies, wrecks, mapCanvas, craters, sunDir: SUN_DIR, earthPos: EARTH_POS };
+  const refreshSiteHeights = () => {
+    for (const c of colonies) c.groundY = heightAt(c.x, c.z);
+    for (const w of wrecks) w.groundY = heightAt(w.x, w.z);
+  };
+
+  return {
+    mesh, rocks, abyss, heightAt, colonies, wrecks, mapCanvas, craters,
+    sunDir: SUN_DIR, earthPos: EARTH_POS, moonCurveR: MOON_CURVE_R, refreshSiteHeights,
+  };
 }

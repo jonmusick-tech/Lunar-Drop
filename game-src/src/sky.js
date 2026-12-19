@@ -406,6 +406,14 @@ export function createSky(scene) {
       sunLight.target.position.set(target.x, target.y, target.z);
       earthShine.target.position.set(target.x, target.y, target.z);
     },
+    setNight(amount) {
+      const n = Math.max(0, Math.min(1, amount || 0));
+      sunLight.intensity = 5.4 * (1 - n * 0.92);
+      hemi.intensity = 0.22 * (1 - n * 0.55) + n * 0.06;
+      rimLight.intensity = 0.38 * (1 - n * 0.4);
+      earthShine.intensity = 0.42 + n * 0.28;
+      sun.material.opacity = 1 - n * 0.75;
+    },
   };
 }
 

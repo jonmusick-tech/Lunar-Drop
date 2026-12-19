@@ -25,6 +25,6 @@ npm run preview
 - `F` / left click fire, `T` tractor beam
 - `P` pause. Progress is stored in this browser.
 
-**ICE Crystals** are rare exotic mission/power cores from surface wrecks. **Water** is bulk colony life-support. They are different cargo.
+**ICE Crystals** are rare exotic mission/power cores from surface wrecks. **Water** is bulk colony life-support. They are different cargo. **Genesis Crystals** permanently stabilize a colony. Install one at each of the 8 domes to complete Lunar Rescue.
 
 Phones show a left **MOVE** stick, right-side drag to steer, **COMBAT**, numbered weapons `1`–`4`, and **FIRE**. Land on a glowing pad to trade, deliver relief, and buy shipyard upgrades.

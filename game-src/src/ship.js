@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DIFFICULTIES } from './config.js';
+import { DIFFICULTIES, LUNAR_G } from './config.js';
 import { clamp } from './noise.js';
 
 function canvasTex(draw, w = 512, h = 512, colorSpace = THREE.SRGBColorSpace) {
@@ -438,18 +438,18 @@ export class Ship {
     this.velocity.addScaledVector(this._forward, ctrl.throttle * thrust * boostMul * dt);
     this.velocity.addScaledVector(this._right, ctrl.strafe * thrust * 0.7 * dt);
 
-    const grav = 6.6;
+    const grav = LUNAR_G;
     this.velocity.y -= grav * dt;
-    const vThrust = 48 * (1 + this.upgrades.thrusters * 0.18);
+    const vThrust = 22 * (1 + this.upgrades.thrusters * 0.18);
     this.velocity.y += ctrl.vertical * vThrust * dt;
-    if (boosting) this.velocity.y += 10 * dt;
+    if (boosting) this.velocity.y += 6.5 * dt;
 
     const translating = Math.abs(ctrl.throttle) > 0.08 || Math.abs(ctrl.strafe) > 0.08 || boosting;
-    const damp = translating ? d.linDampMove : d.linDampIdle;
+    const damp = translating ? d.linDampMove * 0.72 : d.linDampIdle * 0.78;
     const horizDrag = Math.exp(-damp * dt);
     this.velocity.x *= horizDrag;
     this.velocity.z *= horizDrag;
-    this.velocity.y *= Math.exp(-d.vertDamp * dt);
+    this.velocity.y *= Math.exp(-d.vertDamp * 0.7 * dt);
     if (!translating && Math.abs(ctrl.vertical) < 0.08) {
       const idle = Math.hypot(this.velocity.x, this.velocity.z);
       if (idle > 0.001) {

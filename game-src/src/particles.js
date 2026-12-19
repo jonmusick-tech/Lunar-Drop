@@ -134,18 +134,18 @@ export class FX {
   }
 
   dust(x, y, z, vx, vz, amount) {
-    const n = Math.min(10, 2 + (amount * 6) | 0);
+    const n = Math.min(16, 4 + (amount * 8) | 0);
     for (let i = 0; i < n; i++) {
       this.spawn(
-        x + (Math.random() - 0.5) * 4.2,
-        y + Math.random() * 0.5,
-        z + (Math.random() - 0.5) * 4.2,
-        vx * 0.18 + (Math.random() - 0.5) * 5.5,
-        1.8 + Math.random() * 4.2,
-        vz * 0.18 + (Math.random() - 0.5) * 5.5,
-        0.55 + Math.random() * 0.55,
-        6 + Math.random() * 8,
-        0.78, 0.72, 0.6,
+        x + (Math.random() - 0.5) * 5.4,
+        y + Math.random() * 0.45,
+        z + (Math.random() - 0.5) * 5.4,
+        vx * 0.16 + (Math.random() - 0.5) * 6.4,
+        0.7 + Math.random() * 2.6,
+        vz * 0.16 + (Math.random() - 0.5) * 6.4,
+        0.85 + Math.random() * 0.9,
+        7 + Math.random() * 10,
+        0.8, 0.74, 0.62,
       );
     }
   }
@@ -172,6 +172,19 @@ export class FX {
   shockwave(pos, scale = 1) {
     this.burst(pos, 36, 22 * scale, 0.55, 12 * scale, new THREE.Color(0.6, 1.7, 2.6), 1.2);
     this.explode(pos, 0.85 * scale, new THREE.Color(0.7, 1.8, 2.8));
+  }
+
+  genesisPulse(pos) {
+    this.burst(pos, 48, 18, 0.9, 14, new THREE.Color(0.55, 2.2, 0.85), 2.4);
+    this.burst(pos, 28, 12, 1.1, 16, new THREE.Color(2.1, 1.7, 0.35), 1.6);
+    this.explode(pos, 1.35, new THREE.Color(1.4, 2.1, 0.55));
+    this.shockwave(pos, 1.6);
+  }
+
+  debris(pos, scale = 1) {
+    this.burst(pos, 22, 16 * scale, 0.7, 9 * scale, new THREE.Color(1.8, 0.7, 0.25), 2.2);
+    this.burst(pos, 14, 11 * scale, 0.85, 7 * scale, new THREE.Color(0.7, 0.72, 0.78), 1.1);
+    this.burst(pos, 8, 7 * scale, 0.5, 5 * scale, new THREE.Color(2.2, 1.8, 0.6), 0.6);
   }
 
   explode(pos, scale = 1, color = new THREE.Color(2.4, 1.15, 0.45)) {
@@ -219,7 +232,7 @@ export class FX {
         sizes[i] = 0;
         continue;
       }
-      p.vy -= 2.2 * dt;
+      p.vy -= 0.72 * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;

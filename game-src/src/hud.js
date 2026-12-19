@@ -69,7 +69,9 @@ export class HUD {
     document.getElementById('pause-screen').hidden = !game.paused;
     document.getElementById('fatal').hidden = game.mode !== 'dead';
     const uiOpen = game.mapOpen || game.terminalOpen || game.helpOpen || game.paused;
-    document.body.classList.toggle('ui-open', uiOpen);
+    document.body.classList.toggle('ui-open', uiOpen || game.victoryOpen);
+    const victory = document.getElementById('victory');
+    if (victory) victory.hidden = !game.victoryOpen;
     const weaponBar = document.getElementById('weapon-bar');
     if (weaponBar && game.mode === 'fly') weaponBar.hidden = uiOpen;
     document.getElementById('nose-readout').hidden = game.cameraMode !== 1 || game.mode !== 'fly';
@@ -122,8 +124,14 @@ export class HUD {
     document.getElementById('warning').textContent = game.warning || '';
     document.getElementById('dmg').classList.toggle('on', ship.hull < ship.hullMax * 0.35 || ship.shieldFlash > 0.4);
     document.getElementById('crosshair').classList.toggle('hit', game.hitFlash > 0);
+    const hitMark = document.getElementById('hit-marker');
+    if (hitMark) hitMark.hidden = !(game.hitFlash > 0);
     const wp = game.waypointColony();
     document.getElementById('mission-line').textContent = wp ? `NAV ${wp.name}` : 'NO WAYPOINT';
+    const stab = game.sites.colonies.filter((c) => c.stabilized).length;
+    const stabEl = document.getElementById('stabilize-line');
+    if (stabEl) stabEl.textContent = `${stab} / 8 COLONIES STABILIZED`;
+    this.drawColonyHealth(game);
     const lock = game.lock;
     const lockEl = document.getElementById('lock');
     const leadEl = document.getElementById('lead-reticle');
@@ -189,6 +197,11 @@ export class HUD {
       const near = Boolean(pad) && game.mode === 'fly' && !game.terminalOpen && (game.lastAgl < 48 || ship.landed);
       landBtn.hidden = !near;
     }
+    const evaBtn = document.getElementById('touch-eva');
+    if (evaBtn) {
+      const eva = game.evaTarget && game.evaTarget();
+      evaBtn.hidden = !(eva && game.mode === 'fly' && !game.terminalOpen && game.ship.landed && !game.evaActive);
+    }
     const tractorBtn = document.getElementById('touch-tractor');
     if (tractorBtn) {
       const range = 16 + game.upgrades.tractor * 7;
@@ -206,60 +219,156 @@ export class HUD {
     const ctx = this.radar;
     const w = 180;
     const h = 180;
+    const cx = 90;
+    const cy = 90;
+    const rim = 78;
     ctx.clearRect(0, 0, w, h);
     ctx.save();
     ctx.beginPath();
-    ctx.arc(90, 90, 84, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 84, 0, Math.PI * 2);
     ctx.clip();
-    ctx.fillStyle = 'rgba(6, 22, 28, 0.92)';
+    const globe = ctx.createRadialGradient(cx - 18, cy - 22, 8, cx, cy, 86);
+    globe.addColorStop(0, 'rgba(70, 140, 160, 0.55)');
+    globe.addColorStop(0.45, 'rgba(10, 32, 42, 0.94)');
+    globe.addColorStop(1, 'rgba(2, 8, 12, 0.98)');
+    ctx.fillStyle = globe;
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(120, 210, 230, 0.35)';
+    ctx.strokeStyle = 'rgba(140, 220, 240, 0.28)';
     ctx.lineWidth = 1;
+    for (let i = 1; i <= 3; i++) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 22 * i, 18 * i, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.beginPath();
-    ctx.arc(90, 90, 28, 0, Math.PI * 2);
-    ctx.arc(90, 90, 56, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy, 70, 28, 0, 0, Math.PI * 2);
     ctx.stroke();
-    const sweep = (performance.now() / 700) % (Math.PI * 2);
-    const grd = ctx.createConicalGradient ? null : null;
-    ctx.strokeStyle = 'rgba(160, 245, 255, 0.8)';
+    const sweep = (performance.now() / 900) % (Math.PI * 2);
+    ctx.strokeStyle = 'rgba(160, 245, 255, 0.55)';
     ctx.beginPath();
-    ctx.moveTo(90, 90);
-    ctx.lineTo(90 + Math.sin(sweep) * 84, 90 - Math.cos(sweep) * 84);
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.sin(sweep) * 80, cy - Math.cos(sweep) * 80);
     ctx.stroke();
-    const range = 720;
+    const range = 980;
     const ship = game.ship;
     const yaw = ship.yaw;
     const sin = Math.sin(yaw);
     const cos = Math.cos(yaw);
-    const blip = (x, z, color, r) => {
+    const plot = (x, z, clampRim) => {
       const dx = x - ship.group.position.x;
       const dz = z - ship.group.position.z;
       const right = dx * cos + dz * sin;
       const ahead = dx * sin - dz * cos;
-      const px = 90 + (right / range) * 78;
-      const py = 90 - (ahead / range) * 78;
-      if (px < 8 || py < 8 || px > 172 || py > 172) return;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(px, py, r, 0, Math.PI * 2);
-      ctx.fill();
+      let px = cx + (right / range) * rim;
+      let py = cy - (ahead / range) * rim;
+      const dist = Math.hypot(px - cx, py - cy);
+      let clamped = false;
+      if (clampRim && dist > rim - 4) {
+        const s = (rim - 4) / dist;
+        px = cx + (px - cx) * s;
+        py = cy + (py - cy) * s;
+        clamped = true;
+      }
+      return { px, py, dist, clamped };
     };
+    const pulse = 0.55 + 0.45 * Math.sin(performance.now() / 180);
     for (const c of game.sites.colonies) {
+      const p = plot(c.padX, c.padZ, true);
       const vital = Math.min(c.o2, c.power, c.supplies);
-      const color = vital < 25 ? '#ff5d45' : vital < 50 ? '#ffb03a' : '#7dffa8';
-      blip(c.padX, c.padZ, color, game.waypointId === c.id ? 4.5 : 3);
+      ctx.save();
+      ctx.translate(p.px, p.py);
+      if (c.stabilized) {
+        ctx.strokeStyle = '#d4ff7a';
+        ctx.fillStyle = '#7dffb0';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (c.failed || vital <= 0) {
+        ctx.strokeStyle = '#c45a52';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-4, -4);
+        ctx.lineTo(4, 4);
+        ctx.moveTo(4, -4);
+        ctx.lineTo(-4, 4);
+        ctx.stroke();
+      } else if (vital < 50) {
+        ctx.fillStyle = vital < 25 ? `rgba(255, 80, 60, ${pulse})` : `rgba(255, 176, 58, ${pulse})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#7dffa8';
+        ctx.beginPath();
+        ctx.arc(0, 0, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
-    for (const w of game.sites.wrecks) if (!w.salvaged && w.active !== false) blip(w.x, w.z, '#9fffff', 2.4);
-    for (const e of game.combat.enemies) if (e.alive) blip(e.x, e.z, '#ff4b4b', e.kind === 'raider' ? 3.4 : 2.4);
+    for (const wreck of game.sites.wrecks) {
+      if (wreck.salvaged || wreck.active === false) continue;
+      const p = plot(wreck.x, wreck.z, false);
+      if (p.dist > rim) continue;
+      ctx.fillStyle = wreck.loot && wreck.loot.genesis ? '#ffe08a' : '#9fffff';
+      ctx.beginPath();
+      ctx.arc(p.px, p.py, wreck.darkSide ? 3.1 : 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const e of game.combat.enemies) {
+      if (!e.alive) continue;
+      const p = plot(e.x, e.z, false);
+      if (p.dist > rim) continue;
+      ctx.fillStyle = '#ff4b4b';
+      ctx.beginPath();
+      ctx.moveTo(p.px, p.py - 4);
+      ctx.lineTo(p.px + 3.4, p.py + 3);
+      ctx.lineTo(p.px - 3.4, p.py + 3);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(180, 245, 255, 0.22)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 16);
+    ctx.lineTo(cx - 11, cy + 10);
+    ctx.lineTo(cx + 11, cy + 10);
+    ctx.closePath();
+    ctx.fill();
     ctx.fillStyle = '#e8fbff';
     ctx.beginPath();
-    ctx.moveTo(90, 80);
-    ctx.lineTo(85, 98);
-    ctx.lineTo(95, 98);
+    ctx.moveTo(cx, cy - 9);
+    ctx.lineTo(cx - 5, cy + 8);
+    ctx.lineTo(cx + 5, cy + 8);
+    ctx.closePath();
     ctx.fill();
     ctx.restore();
-    ctx.strokeStyle = 'rgba(150, 230, 255, 0.8)';
+    ctx.strokeStyle = 'rgba(170, 235, 255, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 84, 0, Math.PI * 2);
     ctx.stroke();
+  }
+
+  drawColonyHealth(game) {
+    const el = document.getElementById('colony-health');
+    if (!el) return;
+    const c = game.focusColony;
+    if (!c || game.mode !== 'fly' || game.terminalOpen || game.mapOpen) {
+      el.hidden = true;
+      return;
+    }
+    const vital = Math.min(c.o2, c.power, c.supplies);
+    const status = c.stabilized ? 'STABILIZED' : c.failed ? 'FAILED' : vital < 30 ? 'DISTRESS' : 'LIVE';
+    el.hidden = false;
+    el.innerHTML = `<b>${c.name}</b><span>${status} · ${Math.round(vital)}%</span>
+      <span class="mini-bars">
+        <span><i style="width:${c.o2}%;background:#7ee7ff"></i></span>
+        <span><i style="width:${c.power}%;background:#ffb03a"></i></span>
+        <span><i style="width:${c.supplies}%;background:#7dffa8"></i></span>
+      </span>`;
   }
 
   drawCompass(game) {
@@ -315,18 +424,34 @@ export class HUD {
     for (const c of game.sites.colonies) {
       const [x, y] = pt(c.x, c.z);
       const vital = Math.min(c.o2, c.power, c.supplies);
-      ctx.fillStyle = vital < 25 ? '#ff5d45' : vital < 50 ? '#ffb03a' : '#8dffe0';
+      ctx.fillStyle = c.stabilized ? '#b6ff7a' : c.failed ? '#8a4038' : vital < 25 ? '#ff5d45' : vital < 50 ? '#ffb03a' : '#8dffe0';
       ctx.beginPath();
       ctx.arc(x, y, game.waypointId === c.id ? 7 : 4.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.font = '12px Share Tech Mono, monospace';
-      ctx.fillText(c.name, x + 8, y - 6);
+      ctx.fillText(c.stabilized ? `${c.name} STABILIZED` : c.name, x + 8, y - 6);
     }
     for (const wreck of game.sites.wrecks) {
       if (wreck.salvaged || wreck.active === false) continue;
       const [x, y] = pt(wreck.x, wreck.z);
-      ctx.fillStyle = '#b8ffff';
-      ctx.fillRect(x - 2, y - 2, 4, 4);
+      if (wreck.loot && wreck.loot.genesis) {
+        ctx.fillStyle = '#ffe08a';
+        ctx.beginPath();
+        ctx.moveTo(x, y - 5);
+        ctx.lineTo(x + 4, y);
+        ctx.lineTo(x, y + 5);
+        ctx.lineTo(x - 4, y);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = wreck.darkSide ? '#ff8a4a' : '#b8ffff';
+        ctx.fillRect(x - 2, y - 2, 4, 4);
+      }
+    }
+    const mapStab = document.getElementById('map-stabilize');
+    if (mapStab) {
+      const n = game.sites.colonies.filter((c) => c.stabilized).length;
+      mapStab.textContent = `${n} / 8 COLONIES STABILIZED`;
     }
     const [px, py] = pt(game.ship.group.position.x, game.ship.group.position.z);
     ctx.save();
@@ -346,10 +471,11 @@ export class HUD {
     const root = document.getElementById('map-list');
     root.innerHTML = game.sites.colonies.map((c) => {
       const vital = Math.min(c.o2, c.power, c.supplies);
-      const cls = vital < 25 ? 'bad' : vital < 50 ? 'warn' : 'ok';
+      const cls = c.stabilized ? 'ok' : vital < 25 ? 'bad' : vital < 50 ? 'warn' : 'ok';
+      const label = c.stabilized ? 'STABILIZED' : `${Math.round(vital)}%`;
       return `<button type="button" class="colony-row ${game.waypointId === c.id ? 'active' : ''}" data-colony="${c.id}">
         <span><b>${c.name}</b><br><small>${c.role}</small></span>
-        <span class="vital ${cls}">${Math.round(vital)}%</span>
+        <span class="vital ${cls}">${label}</span>
         <span class="mini-bars">
           <span><i style="width:${c.o2}%;background:#7ee7ff"></i></span>
           <span><i style="width:${c.power}%;background:#ffb03a"></i></span>
@@ -392,14 +518,21 @@ export class HUD {
     const hullCost = Math.ceil(game.ship.hullMax - game.ship.hull) * 2;
     const shieldCost = Math.ceil(game.ship.shieldMax - game.ship.shield);
     const rearm = (game.missileMax() - game.missiles) * 42;
+    const genesis = game.cargo.genesis || 0;
+    const genesisBtn = !c.stabilized && genesis >= 1
+      ? `<button type="button" class="genesis-install" data-act="genesis">INSTALL GENESIS CORE — PERMANENTLY RESTORE COLONY</button>`
+      : c.stabilized
+        ? `<p class="fine">GENESIS CORE ONLINE — DOME LOCKED AT 100%</p>`
+        : `<p class="fine">GENESIS CRYSTALS IN HOLD: ${genesis}. Recover one to permanently restore this colony.</p>`;
     root.innerHTML = `
       <div class="term-head">
         <div>
           <p class="eyebrow">${c.role}</p>
           <h2>${c.name}</h2>
         </div>
-        <div>VITAL ${Math.round(vital)}% · PAD LOCKED</div>
+        <div>${c.stabilized ? 'STABILIZED' : `VITAL ${Math.round(vital)}%`} · PAD LOCKED</div>
       </div>
+      ${genesisBtn}
       <div class="term-grid">
         <section>
           <h3>LIFE SUPPORT</h3>
