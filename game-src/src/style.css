@@ -490,7 +490,7 @@ button.warn { border-color: var(--amber); color: var(--amber); }
 .touch-menu-hint { display: none; margin-top: 14px; }
 body.touch-ui .touch-menu-hint { display: block; }
 
-#touch { display: none; position: fixed; inset: 0; z-index: 20; pointer-events: none; }
+#touch { display: none; position: fixed; inset: 0; z-index: 34; pointer-events: none; }
 #touch-hint {
   position: absolute;
   left: 50%;
@@ -523,9 +523,12 @@ body.touch-ui .touch-menu-hint { display: block; }
   position: absolute;
   left: 0;
   bottom: 0;
-  width: min(38vw, 148px);
-  height: min(28vh, 148px);
+  width: min(46vw, 176px);
+  height: min(32vh, 196px);
   pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   z-index: 2;
 }
 .stick {
@@ -539,6 +542,9 @@ body.touch-ui .touch-menu-hint { display: block; }
   background: radial-gradient(circle at 50% 50%, rgba(20, 48, 62, 0.22), rgba(4, 12, 18, 0.42));
   box-shadow: 0 0 0 6px rgba(90, 210, 240, 0.08), 0 0 18px rgba(90, 220, 255, 0.22), inset 0 0 18px rgba(120, 220, 255, 0.1);
   pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 .stick.active {
   border-color: #9af6ff;
@@ -674,8 +680,8 @@ body.touch-ui #btn-touch { border-color: var(--amber); color: var(--amber); }
 
 @media (orientation: landscape) {
   body.touch-ui.playing .stick-zone {
-    width: 132px;
-    height: 132px;
+    width: 176px;
+    height: 176px;
   }
   body.touch-ui.playing .stick { width: 104px; height: 104px; }
   body.touch-ui.playing .stick .knob { width: 42px; height: 42px; margin: -21px 0 0 -21px; }
@@ -705,8 +711,8 @@ body.touch-ui #btn-touch { border-color: var(--amber); color: var(--amber); }
   body.touch-ui.playing .weapons { display: none; }
   body.touch-ui.playing .radar-wrap { display: none; }
   body.touch-ui.playing .stick-zone {
-    width: 128px;
-    height: 188px;
+    width: 168px;
+    height: 228px;
   }
   body.touch-ui.playing .stick { width: 108px; height: 108px; }
   body.touch-ui.playing .touch-actions {

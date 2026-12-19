@@ -1,21 +1,47 @@
+import { OrchestralScore } from './music.js';
+
+const AUDIO_KEY = 'lunar-drop-2088-audio';
 const MUTE_KEY = 'lunar-drop-2088-mute';
+const MODES = ['all', 'sfx', 'muted'];
+
+function loadMode() {
+  const saved = localStorage.getItem(AUDIO_KEY);
+  if (MODES.includes(saved)) return saved;
+  return localStorage.getItem(MUTE_KEY) === '1' ? 'muted' : 'all';
+}
 
 export class AudioBus {
   constructor() {
     this.ctx = null;
     this.master = null;
-    this.muted = localStorage.getItem(MUTE_KEY) === '1';
+    this.mode = loadMode();
+    this.muted = this.mode === 'muted';
     this.engineGain = null;
     this.hissGain = null;
     this.musicGain = null;
-    this.step = 0;
-    this.musicT = 0.4;
-    this.bass = [55, 55, 41.2, 49, 55, 36.7, 41.2, 65.4];
+    this.score = null;
+  }
+
+  get musicOn() {
+    return this.mode === 'all';
+  }
+
+  label() {
+    if (this.mode === 'sfx') return 'SFX';
+    if (this.mode === 'muted') return 'MUTED';
+    return 'AUDIO';
+  }
+
+  toastText() {
+    if (this.mode === 'sfx') return 'AUDIO: SFX ONLY';
+    if (this.mode === 'muted') return 'AUDIO: MUTED';
+    return 'AUDIO: MUSIC + SFX';
   }
 
   ensure() {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') this.ctx.resume();
+      this._syncGains();
       return;
     }
     const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -70,8 +96,16 @@ export class AudioBus {
     this.subGain.connect(master);
 
     this.musicGain = ctx.createGain();
-    this.musicGain.gain.value = 0.7;
+    this.musicGain.gain.value = this.musicOn ? 1 : 0.0001;
     this.musicGain.connect(master);
+
+    try {
+      this.score = new OrchestralScore(ctx, this.musicGain);
+      this.score.setMuted(!this.musicOn);
+    } catch (err) {
+      console.warn('Orchestral score failed to start', err);
+      this.score = null;
+    }
 
     noise.start();
     hiss.start();
@@ -87,15 +121,32 @@ export class AudioBus {
     }
   }
 
-  toggle() {
+  cycle() {
     this.unlock();
-    this.muted = !this.muted;
+    const idx = MODES.indexOf(this.mode);
+    this.mode = MODES[(idx + 1) % MODES.length];
+    this.muted = this.mode === 'muted';
+    localStorage.setItem(AUDIO_KEY, this.mode);
     localStorage.setItem(MUTE_KEY, this.muted ? '1' : '0');
-    if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(this.muted ? 0 : 0.9, this.ctx.currentTime, 0.04);
-    }
+    this._syncGains();
     if (!this.muted) this.unlock();
-    return this.muted;
+    return this.mode;
+  }
+
+  toggle() {
+    return this.cycle() === 'muted';
+  }
+
+  _syncGains() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.9, t, 0.04);
+    if (this.musicGain) this.musicGain.gain.setTargetAtTime(this.musicOn && !this.muted ? 1 : 0.0001, t, 0.08);
+    if (this.score) this.score.setMuted(!this.musicOn || this.muted);
+  }
+
+  setMusicState(state) {
+    if (this.score) this.score.setState(state);
   }
 
   engine(amount, speed) {
@@ -106,15 +157,9 @@ export class AudioBus {
     this.hissGain.gain.setTargetAtTime(Math.min(0.05, speed * 0.0004), t, 0.1);
   }
 
-  tick(dt) {
+  tick() {
     if (!this.ctx) return;
-    this.musicT -= dt;
-    if (this.musicT > 0) return;
-    this.musicT = 1.05;
-    const freq = this.bass[this.step % this.bass.length];
-    this.tone(freq, 0.42, 'sawtooth', 0.035, 180);
-    if (this.step % 4 === 2) this.tone(freq * 4, 0.08, 'square', 0.012, 1800);
-    this.step++;
+    if (this.score) this.score.tick();
   }
 
   tone(freq, dur, type, gainVal, filterFreq) {
@@ -132,17 +177,17 @@ export class AudioBus {
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(filter);
     filter.connect(g);
-    g.connect(this.musicGain || this.master);
+    g.connect(this.master);
     o.start(t);
     o.stop(t + dur + 0.03);
   }
 
   blip(freq, dur, gainVal) {
-    this.tone(freq, dur, 'square', gainVal, 2400);
+    this.tone(freq, dur, 'triangle', gainVal, 2400);
   }
 
   plasma() {
-    if (!this.ctx) return;
+    if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
     const o = this.ctx.createOscillator();
     o.type = 'sawtooth';
@@ -171,7 +216,7 @@ export class AudioBus {
   }
 
   missile() {
-    if (!this.ctx) return;
+    if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
     const o = this.ctx.createOscillator();
     o.type = 'sawtooth';
@@ -203,7 +248,7 @@ export class AudioBus {
   }
 
   touchdown() {
-    if (!this.ctx) return;
+    if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
     const o = this.ctx.createOscillator();
     o.type = 'sine';
@@ -216,11 +261,11 @@ export class AudioBus {
     g.connect(this.master);
     o.start(t);
     o.stop(t + 0.38);
-    this.tone(140, 0.08, 'square', 0.03, 400);
+    this.tone(140, 0.08, 'triangle', 0.03, 400);
   }
 
   explosion() {
-    if (!this.ctx) return;
+    if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
     const len = Math.floor(this.ctx.sampleRate * 0.45);
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
@@ -257,6 +302,6 @@ export class AudioBus {
   }
 
   hit() {
-    this.tone(180, 0.1, 'square', 0.04, 600);
+    this.tone(180, 0.1, 'triangle', 0.04, 600);
   }
 }

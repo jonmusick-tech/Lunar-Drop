@@ -73,9 +73,9 @@ export class HUD {
     const weaponBar = document.getElementById('weapon-bar');
     if (weaponBar && game.mode === 'fly') weaponBar.hidden = uiOpen;
     document.getElementById('nose-readout').hidden = game.cameraMode !== 1 || game.mode !== 'fly';
-    const mute = game.audio.muted ? 'AUDIO OFF' : 'AUDIO ON';
+    const mute = game.audio.toastText ? game.audio.toastText() : (game.audio.muted ? 'AUDIO OFF' : 'AUDIO ON');
     document.querySelectorAll('[data-mute]').forEach((b) => {
-      b.textContent = b.id === 'btn-mute' ? (game.audio.muted ? 'MUTED' : 'SOUND') : mute;
+      b.textContent = b.id === 'btn-mute' ? game.audio.label() : mute;
     });
     const tiltBtn = document.getElementById('btn-tilt');
     if (tiltBtn) tiltBtn.classList.toggle('on', Boolean(game.input.tiltOn));

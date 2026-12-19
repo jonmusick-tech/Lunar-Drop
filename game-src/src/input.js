@@ -180,7 +180,13 @@ export class Input {
 
   _moveStick(zone, stick) {
     const knob = stick.querySelector('.knob');
+    zone.setAttribute('draggable', 'false');
+    stick.setAttribute('draggable', 'false');
+    if (knob) knob.setAttribute('draggable', 'false');
+
+    let active = false;
     let pid = null;
+    let touchId = null;
     let originX = 0;
     let originY = 0;
 
@@ -207,10 +213,10 @@ export class Input {
       stick.style.bottom = 'auto';
     };
 
-    const apply = (e) => {
+    const applyPoint = (clientX, clientY) => {
       const r = radius();
-      let x = (e.clientX - originX) / r;
-      let y = (e.clientY - originY) / r;
+      let x = (clientX - originX) / r;
+      let y = (clientY - originY) / r;
       const m = Math.hypot(x, y) || 1;
       if (m > 1) {
         x /= m;
@@ -221,37 +227,96 @@ export class Input {
       if (knob) knob.style.transform = `translate(${x * r * 0.72}px, ${y * r * 0.72}px)`;
     };
 
-    const end = (e) => {
-      if (pid !== null && e.pointerId !== pid) return;
+    const touchById = (list) => {
+      if (!list) return null;
+      if (touchId === null) return list[0] || null;
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].identifier === touchId) return list[i];
+      }
+      return null;
+    };
+
+    const begin = (clientX, clientY) => {
+      active = true;
+      originX = clientX;
+      originY = clientY;
+      stick.classList.add('active');
+      place(clientX, clientY);
+      applyPoint(clientX, clientY);
+      this._markTouchUsed();
+    };
+
+    const finish = () => {
+      if (!active) return;
+      active = false;
       pid = null;
+      touchId = null;
       this.stickL.x = 0;
       this.stickL.y = 0;
       restick();
     };
 
-    const start = (e) => {
-      if (pid !== null) return;
+    const onPointerDown = (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (active) {
+        if (pid === null) pid = e.pointerId;
+        return;
+      }
       pid = e.pointerId;
       try { zone.setPointerCapture(pid); } catch { /* capture is optional */ }
-      originX = e.clientX;
-      originY = e.clientY;
-      stick.classList.add('active');
-      place(e.clientX, e.clientY);
-      apply(e);
-      this._markTouchUsed();
+      begin(e.clientX, e.clientY);
     };
 
-    zone.addEventListener('pointerdown', start);
-    zone.addEventListener('pointermove', (e) => {
-      if (e.pointerId === pid) apply(e);
-    });
-    zone.addEventListener('pointerup', end);
-    zone.addEventListener('pointercancel', end);
-    zone.addEventListener('lostpointercapture', (e) => {
-      if (pid !== null && e.pointerId === pid) end(e);
-    });
+    const onPointerMove = (e) => {
+      if (!active) return;
+      if (pid !== null && e.pointerId !== pid) return;
+      applyPoint(e.clientX, e.clientY);
+    };
+
+    const onPointerUp = (e) => {
+      if (!active) return;
+      if (pid !== null && e.pointerId !== pid) return;
+      finish();
+    };
+
+    const onTouchStart = (e) => {
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!t) return;
+      if (active) {
+        if (touchId === null) touchId = t.identifier;
+        return;
+      }
+      touchId = t.identifier;
+      begin(t.clientX, t.clientY);
+    };
+
+    const onTouchMove = (e) => {
+      if (!active) return;
+      if (e.cancelable) e.preventDefault();
+      const t = touchById(e.touches) || touchById(e.changedTouches);
+      if (t) applyPoint(t.clientX, t.clientY);
+    };
+
+    const onTouchEnd = (e) => {
+      if (!active) return;
+      if (touchId === null) return;
+      if (touchById(e.touches)) return;
+      finish();
+    };
+
+    zone.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    zone.addEventListener('touchstart', onTouchStart, { passive: false });
+    zone.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd);
+    window.addEventListener('touchcancel', onTouchEnd);
+    zone.addEventListener('dragstart', (e) => e.preventDefault());
   }
 
   _lookPad(look) {
@@ -315,6 +380,7 @@ export class Input {
   }
 
   updateTilt(dt) {
+    // Tilt only writes yaw/pitch. MOVE stick axes stay owned by the touch joystick.
     if (!this.tiltOn || !this._tiltNeutral || !this._tiltSample) {
       this.tiltYaw = 0;
       this.tiltPitch = 0;

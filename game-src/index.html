@@ -47,7 +47,7 @@
         </ul>
         <p class="fine touch-menu-hint">Phone: left stick flies · drag the right side to steer · COMBAT · weapons 1–4 · FIRE · TRACTOR</p>
         <p class="fine">An original lunar rescue sim. Free. No ads. No third-party marks.</p>
-        <button type="button" class="ghost" data-mute>AUDIO ON</button>
+        <button type="button" class="ghost" data-mute>AUDIO: MUSIC + SFX</button>
       </div>
     </div>
 
@@ -109,7 +109,7 @@
         <button type="button" class="hud-btn" id="btn-tilt" title="Tilt steering">TILT</button>
         <button type="button" class="hud-btn" id="btn-touch" title="Toggle touch controls">TOUCH</button>
         <button type="button" class="hud-btn" id="btn-help" title="Help">?</button>
-        <button type="button" class="hud-btn" id="btn-mute" data-mute title="Sound">SOUND</button>
+        <button type="button" class="hud-btn" id="btn-mute" data-mute title="Audio">AUDIO</button>
       </div>
       <div id="hint">CLICK TO STEER · 1–4 WEAPONS · V COMBAT · H HELP</div>
       <div id="dmg"></div>
@@ -161,7 +161,7 @@
             <p><kbd>1</kbd> Pulse · <kbd>2</kbd> Plasma · <kbd>3</kbd> Missile · <kbd>4</kbd> EMP</p>
             <p><kbd>F</kbd> or left click fires the selected weapon</p>
             <p><kbd>T</kbd> tractor beam on wrecks, or land beside them. Phone: TRACTOR pulses in range — hold or tap to pull</p>
-            <p>Phone: TILT toggles optional accelerometer steering. COMBAT, CAM, MAP, TOUCH, SOUND, and ? stay on the top bar</p>
+            <p>Phone: TILT toggles optional accelerometer steering. COMBAT, CAM, MAP, TOUCH, AUDIO, and ? stay on the top bar. AUDIO cycles music + SFX, SFX only, and muted</p>
             <p>Follow the colored light beams to crashed haulers, sats, rovers, pods, and crystal sites</p>
           </section>
           <section>
@@ -200,10 +200,10 @@
     <div id="touch">
       <div id="touch-hint" hidden>Left stick: Fly • Drag right: Steer • COMBAT • 1–4 weapons • FIRE • TRACTOR</div>
       <div id="look-zone" class="look-zone" aria-label="Drag to steer"></div>
-      <div id="stick-zone" class="stick-zone">
-        <div id="stick-left" class="stick">
+      <div id="stick-zone" class="stick-zone" draggable="false">
+        <div id="stick-left" class="stick" draggable="false">
           <span class="stick-label">MOVE</span>
-          <i class="knob"></i>
+          <i class="knob" draggable="false"></i>
         </div>
       </div>
       <div class="touch-actions">

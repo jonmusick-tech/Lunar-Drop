@@ -111,7 +111,14 @@ export class Game {
     this.audio = new AudioBus();
     this.input = new Input(canvas);
     this.input.canLock = () => this.mode === 'fly' && !this.terminalOpen && !this.mapOpen && !this.helpOpen && !this.paused;
-    this.input.onTouchUsed = () => this._fadeTouchHint();
+    this.input.onTouchUsed = () => {
+      this.audio.unlock();
+      this._fadeTouchHint();
+    };
+    const unlockAudio = () => this.audio.unlock();
+    window.addEventListener('pointerdown', unlockAudio, true);
+    window.addEventListener('touchstart', unlockAudio, { capture: true, passive: true });
+    window.addEventListener('keydown', unlockAudio, true);
     this.hud = new HUD(this);
     this._bindUi();
     this._syncTouchUi();
@@ -183,8 +190,9 @@ export class Game {
     document.querySelectorAll('[data-mute]').forEach((btn) => {
       this._bindTap(btn, () => {
         this.audio.unlock();
-        this.audio.toggle();
+        this.audio.cycle();
         this.hud.syncChrome(this);
+        this.hud.toast(this.audio.toastText());
       });
     });
     window.addEventListener('pagehide', () => this.saveGame());
@@ -356,7 +364,8 @@ export class Game {
     if (decay) this._radio(dt);
     const speed = this.ship.velocity.length() * METERS;
     this.audio.engine(this.mode === 'menu' ? 0.25 : this.ship.engine, speed);
-    this.audio.tick(this.mode === 'menu' || this.mode === 'fly' ? dt : 0);
+    this._syncMusic();
+    this.audio.tick(dt);
     if (this.hitFlash > 0) this.hitFlash -= dt;
     if (this.score > this.highScore) this.highScore = this.score;
     if (this.mode === 'fly') {
@@ -1229,6 +1238,15 @@ export class Game {
     if (btn) btn.textContent = on ? 'TOUCH' : 'KEYS';
   }
 
+  _syncMusic() {
+    let state = 'menu';
+    if (this.terminalOpen) state = 'docked';
+    else if (this.mode === 'fly' || this.mode === 'dead') {
+      state = (this.combatMode || this.combatCue) ? 'combat' : 'cruise';
+    }
+    this.audio.setMusicState(state);
+  }
+
   _showTouchHint() {
     const hint = document.getElementById('touch-hint');
     if (!hint) return;
@@ -1495,6 +1513,10 @@ export class Game {
         mapOpen: game.mapOpen,
         touchUi: document.body.classList.contains('touch-ui'),
         audioMuted: game.audio.muted,
+        audioMode: game.audio.mode,
+        audioLabel: game.audio.label(),
+        musicState: game.audio.score ? game.audio.score.state : null,
+        musicReady: Boolean(game.audio.score && game.audio.score.ready),
         audioState: game.audio.ctx ? game.audio.ctx.state : 'none',
         earth: game.sky.earth.position.toArray(),
         glErrors: game.glErrors.slice(),
