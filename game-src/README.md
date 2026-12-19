@@ -22,4 +22,4 @@ npm run preview
 - `F` / left click plasma, `Q` / right click missiles, `T` tractor beam
 - `P` pause. Progress is stored in this browser.
 
-Phones use the on-screen sticks. Land on a glowing pad to trade, deliver relief, and buy shipyard upgrades.
+Phones show a left **MOVE** stick (up flies forward, down brakes, left/right turn), right-side drag to steer, and big **CLIMB / BOOST**, **DESCEND**, **FIRE**, and **MISSILE** buttons. Land on a glowing pad to trade, deliver relief, and buy shipyard upgrades.

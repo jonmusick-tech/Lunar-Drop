@@ -38,6 +38,7 @@
           <li><kbd>C</kbd> camera <kbd>M</kbd> map</li>
           <li><kbd>E</kbd> hover <kbd>T</kbd> tractor</li>
         </ul>
+        <p class="fine touch-menu-hint">Phone: left stick flies · drag the right side to steer · hold BOOST / FIRE</p>
         <p class="fine">An original lunar rescue sim. Free. No ads. No third-party marks.</p>
         <button type="button" class="ghost" data-mute>AUDIO ON</button>
       </div>
@@ -91,6 +92,7 @@
       <div class="hud-actions">
         <button type="button" id="btn-cam" title="Camera">CAM</button>
         <button type="button" id="btn-map" title="Colony map">MAP</button>
+        <button type="button" id="btn-touch" title="Toggle touch controls">TOUCH</button>
         <button type="button" id="btn-help" title="Help">?</button>
         <button type="button" data-mute title="Mute">MUTE</button>
       </div>
@@ -165,17 +167,21 @@
     </div>
 
     <div id="touch">
-      <div id="stick-left" class="stick"><i class="knob"></i></div>
-      <div id="stick-right" class="stick"><i class="knob"></i></div>
+      <div id="touch-hint" hidden>Left stick: Fly • Drag right: Steer • Hold BOOST / FIRE</div>
+      <div id="look-zone" class="look-zone" aria-label="Drag to steer"></div>
+      <div id="stick-zone" class="stick-zone">
+        <div id="stick-left" class="stick">
+          <span class="stick-label">MOVE</span>
+          <i class="knob"></i>
+        </div>
+      </div>
       <div class="touch-actions">
+        <button type="button" data-touch="boost">CLIMB / BOOST</button>
+        <button type="button" data-touch="down">DESCEND</button>
         <button type="button" data-touch="fire">FIRE</button>
-        <button type="button" data-touch="missile">MSL</button>
-        <button type="button" data-touch="boost">BOOST</button>
-        <button type="button" data-touch="down">DOWN</button>
-        <button type="button" data-touch="hover">HOVER</button>
-        <button type="button" data-touch="tractor">BEAM</button>
-        <button type="button" data-touch="cam">CAM</button>
+        <button type="button" data-touch="missile">MISSILE</button>
         <button type="button" data-touch="map">MAP</button>
+        <button type="button" data-touch="land" id="touch-land" hidden>LAND / DOCK</button>
       </div>
     </div>
 

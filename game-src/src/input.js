@@ -1,3 +1,11 @@
+export function prefersTouchUi() {
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const points = navigator.maxTouchPoints || 0;
+  const narrow = Math.min(window.innerWidth || 0, window.innerHeight || 0) <= 820
+    || (window.innerWidth || 0) <= 900;
+  return Boolean(coarse || points > 0 || narrow);
+}
+
 export class Input {
   constructor(canvas) {
     this.canvas = canvas;
@@ -12,8 +20,10 @@ export class Input {
     this.touchHeld = new Set();
     this.touchPressed = new Set();
     this.canLock = () => false;
+    this.onTouchUsed = null;
     this._bindKeys();
     this._bindMouse();
+    this._bindGuards();
     this._bindTouch();
   }
 
@@ -23,6 +33,16 @@ export class Input {
     this.missileQueued = false;
     this.pressed.clear();
     this.touchPressed.clear();
+  }
+
+  _scrollUi(target) {
+    return Boolean(target && target.closest && target.closest('#terminal, #map-screen, #help, #menu'));
+  }
+
+  _uiTarget(target) {
+    return Boolean(target && target.closest && target.closest(
+      'button, a, input, .stick, .stick-zone, .look-zone, .touch-actions, #touch, #terminal, #map-screen, #menu, #help, #pause-screen',
+    ));
   }
 
   _bindKeys() {
@@ -38,11 +58,33 @@ export class Input {
     window.addEventListener('blur', () => {
       this.keys.clear();
       this.fireHeld = false;
+      this.touchHeld.clear();
+      this.stickL.x = 0;
+      this.stickL.y = 0;
+      this.stickR.x = 0;
+      this.stickR.y = 0;
     });
   }
 
-  _uiTarget(target) {
-    return target && target.closest && target.closest('button, a, input, .stick, #terminal, #map-screen, #menu, #help, #pause-screen');
+  _bindGuards() {
+    const block = (e) => {
+      if (this._scrollUi(e.target)) return;
+      e.preventDefault();
+    };
+    window.addEventListener('contextmenu', block);
+    window.addEventListener('selectstart', block);
+    window.addEventListener('dragstart', block);
+    const flightTouch = (e) => {
+      if (this._scrollUi(e.target)) return;
+      const t = e.target;
+      if (!t) return;
+      if (t === this.canvas || t.closest?.('#c, #touch, #hud, .stick, .stick-zone, .look-zone, .touch-actions')) {
+        if (e.cancelable) e.preventDefault();
+      }
+    };
+    window.addEventListener('touchstart', flightTouch, { passive: false });
+    window.addEventListener('touchmove', flightTouch, { passive: false });
+    window.addEventListener('gesturestart', (e) => e.preventDefault());
   }
 
   _bindMouse() {
@@ -66,67 +108,159 @@ export class Input {
         this.mouseDY += e.movementY || 0;
       }
     });
-    window.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  _markTouchUsed() {
+    if (typeof this.onTouchUsed === 'function') this.onTouchUsed();
   }
 
   _bindTouch() {
-    const left = document.getElementById('stick-left');
-    const right = document.getElementById('stick-right');
-    if (left) this._stick(left, this.stickL);
-    if (right) this._stick(right, this.stickR);
+    const zone = document.getElementById('stick-zone');
+    const stick = document.getElementById('stick-left');
+    if (zone && stick) this._moveStick(zone, stick);
+    const look = document.getElementById('look-zone');
+    if (look) this._lookPad(look);
     document.querySelectorAll('[data-touch]').forEach((btn) => {
       const name = btn.dataset.touch;
       const down = (e) => {
         e.preventDefault();
         e.stopPropagation();
+        try { btn.setPointerCapture(e.pointerId); } catch { /* capture is optional */ }
+        btn.classList.add('held');
         this.touchHeld.add(name);
         this.touchPressed.add(name);
+        this._markTouchUsed();
       };
       const up = (e) => {
         e.preventDefault();
+        btn.classList.remove('held');
         this.touchHeld.delete(name);
       };
       btn.addEventListener('pointerdown', down);
       btn.addEventListener('pointerup', up);
       btn.addEventListener('pointercancel', up);
-      btn.addEventListener('pointerleave', (e) => {
-        if (e.pressure === 0) up(e);
+      btn.addEventListener('lostpointercapture', () => {
+        btn.classList.remove('held');
+        this.touchHeld.delete(name);
       });
     });
   }
 
-  _stick(el, target) {
-    const knob = el.querySelector('.knob');
+  _moveStick(zone, stick) {
+    const knob = stick.querySelector('.knob');
     let pid = null;
+    let originX = 0;
+    let originY = 0;
+
+    const radius = () => Math.max(42, stick.getBoundingClientRect().width * 0.36);
+
+    const restick = () => {
+      stick.classList.remove('active');
+      stick.style.left = '';
+      stick.style.top = '';
+      stick.style.right = '';
+      stick.style.bottom = '';
+      if (knob) knob.style.transform = 'translate(0px, 0px)';
+    };
+
+    const place = (clientX, clientY) => {
+      const zr = zone.getBoundingClientRect();
+      const size = stick.getBoundingClientRect().width || 156;
+      const half = size / 2;
+      const left = Math.min(Math.max(clientX - zr.left, half + 6), zr.width - half - 6);
+      const top = Math.min(Math.max(clientY - zr.top, half + 6), zr.height - half - 6);
+      stick.style.left = `${left - half}px`;
+      stick.style.top = `${top - half}px`;
+      stick.style.right = 'auto';
+      stick.style.bottom = 'auto';
+    };
+
     const apply = (e) => {
-      const r = el.getBoundingClientRect();
-      let x = (e.clientX - (r.left + r.width / 2)) / (r.width * 0.38);
-      let y = (e.clientY - (r.top + r.height / 2)) / (r.height * 0.38);
+      const r = radius();
+      let x = (e.clientX - originX) / r;
+      let y = (e.clientY - originY) / r;
       const m = Math.hypot(x, y) || 1;
       if (m > 1) {
         x /= m;
         y /= m;
       }
-      target.x = x;
-      target.y = y;
-      if (knob) knob.style.transform = `translate(${x * 32}px, ${y * 32}px)`;
+      this.stickL.x = x;
+      this.stickL.y = y;
+      if (knob) knob.style.transform = `translate(${x * r * 0.72}px, ${y * r * 0.72}px)`;
+    };
+
+    const end = (e) => {
+      if (pid !== null && e.pointerId !== pid) return;
+      pid = null;
+      this.stickL.x = 0;
+      this.stickL.y = 0;
+      restick();
+    };
+
+    const start = (e) => {
+      if (pid !== null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      pid = e.pointerId;
+      try { zone.setPointerCapture(pid); } catch { /* capture is optional */ }
+      originX = e.clientX;
+      originY = e.clientY;
+      stick.classList.add('active');
+      place(e.clientX, e.clientY);
+      apply(e);
+      this._markTouchUsed();
+    };
+
+    zone.addEventListener('pointerdown', start);
+    zone.addEventListener('pointermove', (e) => {
+      if (e.pointerId === pid) apply(e);
+    });
+    zone.addEventListener('pointerup', end);
+    zone.addEventListener('pointercancel', end);
+    zone.addEventListener('lostpointercapture', (e) => {
+      if (pid !== null && e.pointerId === pid) end(e);
+    });
+  }
+
+  _lookPad(look) {
+    let pid = null;
+    let lastX = 0;
+    let lastY = 0;
+    const start = (e) => {
+      if (pid !== null) return;
+      if (e.target.closest && e.target.closest('button, .touch-actions')) return;
+      e.preventDefault();
+      pid = e.pointerId;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      try { look.setPointerCapture(pid); } catch { /* capture is optional */ }
+      look.classList.add('active');
+      this._markTouchUsed();
+    };
+    const move = (e) => {
+      if (e.pointerId !== pid) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      this.mouseDX += dx * 1.15;
+      this.mouseDY += dy * 1.15;
+      this.stickR.x = Math.max(-1, Math.min(1, dx / 18));
+      this.stickR.y = Math.max(-1, Math.min(1, dy / 18));
     };
     const end = (e) => {
       if (pid !== null && e.pointerId !== pid) return;
       pid = null;
-      target.x = 0;
-      target.y = 0;
-      if (knob) knob.style.transform = 'translate(0px, 0px)';
+      this.stickR.x = 0;
+      this.stickR.y = 0;
+      look.classList.remove('active');
     };
-    el.addEventListener('pointerdown', (e) => {
-      pid = e.pointerId;
-      el.setPointerCapture(pid);
-      apply(e);
+    look.addEventListener('pointerdown', start);
+    look.addEventListener('pointermove', move);
+    look.addEventListener('pointerup', end);
+    look.addEventListener('pointercancel', end);
+    look.addEventListener('lostpointercapture', (e) => {
+      if (pid !== null && e.pointerId === pid) end(e);
     });
-    el.addEventListener('pointermove', (e) => {
-      if (e.pointerId === pid) apply(e);
-    });
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointercancel', end);
   }
 }
