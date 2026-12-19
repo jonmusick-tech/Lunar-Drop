@@ -462,10 +462,23 @@ body.touch-ui .touch-menu-hint { display: block; }
 }
 
 body.touch-ui.playing #touch { display: block; }
-body.touch-ui.playing .bottom { bottom: 188px; }
+body.touch-ui.playing .bottom { display: none; }
 body.touch-ui.playing #hint { display: none; }
 body.touch-ui.playing #radio { display: none; }
 body.touch-ui.playing .meters { display: none; }
+body.touch-ui.playing .hud-actions {
+  top: max(8px, env(safe-area-inset-top));
+  right: max(8px, env(safe-area-inset-right));
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: min(52vw, 280px);
+  z-index: 25;
+}
+body.touch-ui.playing .hud-actions button {
+  padding: 6px 8px;
+  font-size: 11px;
+}
 body.touch-ui.ui-open #touch { display: none; }
 body.touch-ui #btn-touch { border-color: var(--amber); color: var(--amber); }
 
@@ -481,9 +494,10 @@ body.touch-ui #btn-touch { border-color: var(--amber); color: var(--amber); }
     grid-template-columns: repeat(3, 1fr);
   }
   body.touch-ui.playing .touch-actions button { min-height: 48px; font-size: 10px; }
-  body.touch-ui.playing .bottom { bottom: 12px; left: 168px; }
   body.touch-ui.playing .look-zone { width: 62%; }
-  body.touch-ui.playing #touch-hint { top: 58px; font-size: 11px; }
+  body.touch-ui.playing #touch-hint { top: 52px; font-size: 11px; }
+  body.touch-ui.playing #compass { display: none; }
+  body.touch-ui.playing .hud-actions { max-width: min(46vw, 340px); }
 }
 
 @media (orientation: portrait) {
@@ -491,7 +505,6 @@ body.touch-ui #btn-touch { border-color: var(--amber); color: var(--amber); }
   body.touch-ui.playing .flight-readout { display: none; }
   body.touch-ui.playing .weapons { display: none; }
   body.touch-ui.playing .radar-wrap { display: none; }
-  body.touch-ui.playing .bottom { display: none; }
   body.touch-ui.playing .stick-zone {
     width: min(58vw, 260px);
     height: min(46vh, 340px);
@@ -504,6 +517,7 @@ body.touch-ui #btn-touch { border-color: var(--amber); color: var(--amber); }
     height: calc(100% - 210px);
   }
   body.touch-ui.playing #prompt { bottom: 200px; }
+  body.touch-ui.playing #touch-hint { top: 78px; }
 }
 
 @media (max-width: 800px) {
