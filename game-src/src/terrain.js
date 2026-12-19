@@ -1,47 +1,47 @@
 import * as THREE from 'three';
-import { EARTH_POS, HALF, SEED, SEG, SUN_DIR, TILE, WORLD } from './config.js';
+import { EARTH_POS, HALF, SEED, SEG, SUN_DIR, TILE, WORLD, WRECK_TYPES } from './config.js';
 import { clamp, fbm, hash2, lerp, mulberry32, ridged, smoothstep } from './noise.js';
 
 const COLONY_DEFS = [
   {
     id: 'vesper', name: 'VESPER DOME', role: 'ORBITAL TRADE HUB', variant: 0,
     o2: 88, power: 92, supplies: 80, rates: [0.012, 0.01, 0.011],
-    stock: { o2: 30, water: 18, he3: 8, ice: 2, meds: 12 },
+    stock: { o2: 30, water: 18, he3: 8, ice: 2, meds: 12, titanium: 10, shield: 4, relic: 1 },
   },
   {
     id: 'kite', name: 'KITE STATION', role: 'HELIUM RELAY', variant: 1,
     o2: 34, power: 17, supplies: 29, rates: [0.048, 0.072, 0.044],
-    stock: { o2: 2, water: 2, he3: 1, ice: 0, meds: 1 },
+    stock: { o2: 2, water: 2, he3: 1, ice: 0, meds: 1, titanium: 1, shield: 0, relic: 0 },
   },
   {
     id: 'helios', name: 'HELIOS BASIN', role: 'AGRICULTURE', variant: 2,
     o2: 46, power: 41, supplies: 19, rates: [0.038, 0.032, 0.058],
-    stock: { o2: 6, water: 10, he3: 1, ice: 0, meds: 2 },
+    stock: { o2: 6, water: 10, he3: 1, ice: 0, meds: 2, titanium: 2, shield: 0, relic: 0 },
   },
   {
     id: 'marlowe', name: 'MARLOWE CRATER', role: 'SOLAR ARRAY', variant: 3,
     o2: 24, power: 51, supplies: 28, rates: [0.064, 0.02, 0.04],
-    stock: { o2: 1, water: 3, he3: 5, ice: 0, meds: 2 },
+    stock: { o2: 1, water: 3, he3: 5, ice: 0, meds: 2, titanium: 3, shield: 1, relic: 0 },
   },
   {
     id: 'icarus', name: 'ICARUS RIDGE', role: 'REGOLITH MINE', variant: 4,
     o2: 55, power: 22, supplies: 36, rates: [0.03, 0.06, 0.038],
-    stock: { o2: 4, water: 2, he3: 2, ice: 7, meds: 1 },
+    stock: { o2: 4, water: 2, he3: 2, ice: 7, meds: 1, titanium: 8, shield: 1, relic: 0 },
   },
   {
     id: 'nyx', name: 'NYX HOLLOW', role: 'TRAUMA WARD', variant: 5,
     o2: 20, power: 28, supplies: 14, rates: [0.058, 0.042, 0.066],
-    stock: { o2: 1, water: 1, he3: 0, ice: 0, meds: 4 },
+    stock: { o2: 1, water: 1, he3: 0, ice: 0, meds: 4, titanium: 1, shield: 1, relic: 0 },
   },
   {
     id: 'brack', name: 'BRACK ANCHOR', role: 'FREIGHT PORT', variant: 6,
     o2: 64, power: 57, supplies: 72, rates: [0.026, 0.022, 0.018],
-    stock: { o2: 16, water: 12, he3: 6, ice: 4, meds: 7 },
+    stock: { o2: 16, water: 12, he3: 6, ice: 4, meds: 7, titanium: 9, shield: 3, relic: 1 },
   },
   {
     id: 'sable', name: 'SABLE MESA', role: 'DEEP SURVEY', variant: 7,
     o2: 30, power: 25, supplies: 27, rates: [0.05, 0.052, 0.046],
-    stock: { o2: 3, water: 2, he3: 3, ice: 1, meds: 2 },
+    stock: { o2: 3, water: 2, he3: 3, ice: 1, meds: 2, titanium: 2, shield: 1, relic: 1 },
   },
 ];
 
@@ -57,13 +57,11 @@ const LAYOUT = [
 ];
 
 const WRECK_NAMES = [
-  'HAULER CINDER',
-  'POD OAS-4',
-  'SKIFF MERRIN',
-  'TANKER BLUE ASH',
-  'PROBE LARK-19',
-  'CUTTER RIME',
-  'BARGE MOTT',
+  'HAULER CINDER', 'POD OAS-4', 'ROVER MERRIN', 'SAT LARK-19', 'CRYSTAL RIME',
+  'BARGE MOTT', 'HAULER BLUE ASH', 'POD KITE-2', 'ROVER DUST', 'SAT VESPER-7',
+  'CRYSTAL HELIOS', 'HAULER BRACK', 'POD NYX-9', 'ROVER ICARUS', 'SAT SABLE',
+  'CRYSTAL MARLOWE', 'HAULER TETHYS', 'POD OAS-11', 'ROVER KEPLER', 'SAT RELAY-3',
+  'CRYSTAL SHADE', 'HAULER ORCUS',
 ];
 
 function makeCraters(rng, colonies) {
@@ -146,24 +144,31 @@ function planWrecks(rng, colonies) {
   for (let i = 0; i < WRECK_NAMES.length; i++) {
     let x = 0;
     let z = 0;
-    for (let guard = 0; guard < 60; guard++) {
+    for (let guard = 0; guard < 80; guard++) {
       const ang = rng() * Math.PI * 2;
-      const rad = 180 + rng() * 1150;
+      const rad = 140 + rng() * 1220;
       x = Math.cos(ang) * rad;
       z = Math.sin(ang) * rad;
-      const nearColony = colonies.some((c) => Math.hypot(c.x - x, c.z - z) < 150);
-      const nearWreck = wrecks.some((w) => Math.hypot(w.x - x, w.z - z) < 200);
+      const nearColony = colonies.some((c) => Math.hypot(c.x - x, c.z - z) < 130);
+      const nearWreck = wrecks.some((w) => Math.hypot(w.x - x, w.z - z) < 145);
       if (!nearColony && !nearWreck) break;
     }
+    const type = WRECK_TYPES[i % WRECK_TYPES.length];
+    const loot = { ...type.loot };
+    if (type.key === 'crystal') loot.ice = 3 + Math.floor(rng() * 4);
+    if (type.key === 'hauler' && rng() > 0.45) loot.ice = (loot.ice || 0) + 1;
     wrecks.push({
       id: `wreck-${i}`,
       name: WRECK_NAMES[i],
+      kind: type.key,
       x,
       z,
       groundY: 0,
-      ice: 3 + Math.floor(rng() * 5),
+      loot,
+      ice: loot.ice || 0,
       salvaged: false,
       salvageTime: 0,
+      active: true,
     });
   }
   return wrecks;
@@ -246,8 +251,8 @@ function makeDetailTextures() {
       const hR = at(x + 1, y);
       const hD = at(x, y - 1);
       const hU = at(x, y + 1);
-      let nx = (hL - hR) * 8.5;
-      let ny = (hD - hU) * 8.5;
+      let nx = (hL - hR) * 11.5;
+      let ny = (hD - hU) * 11.5;
       let nz = (TILE / N) * 1.35;
       const len = Math.hypot(nx, ny, nz) || 1;
       nx /= len;
@@ -340,7 +345,7 @@ function buildMesh(heightAt, textures) {
     metalness: 0.04,
     vertexColors: true,
   });
-  mat.normalScale.set(1.05, -1.05);
+  mat.normalScale.set(1.35, -1.35);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   mesh.castShadow = true;
@@ -350,8 +355,8 @@ function buildMesh(heightAt, textures) {
 
 function buildRocks(heightAt, craters, colonies, rng) {
   const geo = new THREE.DodecahedronGeometry(1, 0);
-  const mat = new THREE.MeshStandardMaterial({ color: 0x8a8680, roughness: 0.86, metalness: 0.08 });
-  const count = 170;
+  const mat = new THREE.MeshStandardMaterial({ color: 0x8a8680, roughness: 0.9, metalness: 0.06 });
+  const count = 420;
   const mesh = new THREE.InstancedMesh(geo, mat, count);
   mesh.receiveShadow = true;
   mesh.castShadow = false;
@@ -373,7 +378,7 @@ function buildRocks(heightAt, craters, colonies, rng) {
   const PLAY_SAFE = 1560;
   for (let i = 0; i < craters.length && n < count * 0.55; i++) {
     const c = craters[i];
-    const rocks = c.r > 140 ? 3 : 1;
+    const rocks = c.r > 140 ? 7 : 3;
     for (let k = 0; k < rocks; k++) {
       const a = rng() * Math.PI * 2;
       const rr = c.r * (0.82 + rng() * 0.28);
@@ -453,7 +458,7 @@ export function createTerrain() {
     for (let i = 0; i < wrecks.length; i++) {
       const w = wrecks[i];
       const d = Math.hypot(x - w.x, z - w.z);
-      if (d < 20) h = lerp(h, w.groundY, smoothstep(20, 8, d) * 0.7);
+      if (d < 18) h = lerp(h, w.groundY, smoothstep(18, 7, d) * 0.7);
     }
     const edge = Math.max(Math.abs(x), Math.abs(z)) / HALF;
     if (edge > 0.8) h = lerp(h, -220, smoothstep(0.8, 1.02, edge) ** 2);

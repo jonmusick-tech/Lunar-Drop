@@ -24,6 +24,12 @@
         <p class="eyebrow">COLONY RESCUE / MARE VESPER</p>
         <h1>LUNAR DROP <span>2088</span></h1>
         <p class="tag">The domes are bleeding air. You are the drop.</p>
+        <div class="diff-row" role="radiogroup" aria-label="Flight difficulty">
+          <button type="button" class="diff-btn active" data-diff="easy">EASY</button>
+          <button type="button" class="diff-btn" data-diff="standard">STANDARD</button>
+          <button type="button" class="diff-btn" data-diff="veteran">VETERAN</button>
+        </div>
+        <p id="diff-blurb" class="fine">Flight assist, hover on stick release, extra wrecks, generous combat lock</p>
         <div class="menu-actions">
           <button type="button" id="btn-launch">LAUNCH DROP</button>
           <button type="button" id="btn-continue" disabled>CONTINUE</button>
@@ -34,11 +40,12 @@
           <li><kbd>MOUSE</kbd> steer</li>
           <li><kbd>SPACE</kbd> boost + climb</li>
           <li><kbd>SHIFT</kbd> descend</li>
-          <li><kbd>F</kbd> plasma <kbd>Q</kbd> missile</li>
+          <li><kbd>1</kbd>–<kbd>4</kbd> weapons</li>
+          <li><kbd>V</kbd> combat mode</li>
+          <li><kbd>F</kbd> fire <kbd>T</kbd> tractor</li>
           <li><kbd>C</kbd> camera <kbd>M</kbd> map</li>
-          <li><kbd>E</kbd> hover <kbd>T</kbd> tractor</li>
         </ul>
-        <p class="fine touch-menu-hint">Phone: left stick flies · drag the right side to steer · hold BOOST / FIRE</p>
+        <p class="fine touch-menu-hint">Phone: left stick flies · drag the right side to steer · COMBAT · weapons 1–4 · FIRE</p>
         <p class="fine">An original lunar rescue sim. Free. No ads. No third-party marks.</p>
         <button type="button" class="ghost" data-mute>AUDIO ON</button>
       </div>
@@ -63,7 +70,13 @@
       <canvas id="compass" width="520" height="42"></canvas>
 
       <div id="crosshair" aria-hidden="true"><b></b><b></b><i></i><i></i><i></i><i></i></div>
-      <div id="lock" hidden></div>
+      <div id="lead-reticle" hidden></div>
+      <div id="lock" hidden>
+        <span id="lock-meta">DRN · 000m</span>
+        <i id="lock-hp"><b></b></i>
+      </div>
+      <div id="offscreen-arrow" hidden></div>
+      <div id="combat-banner" hidden>COMBAT MODE</div>
       <div id="nose-readout" hidden>PITCH 0 · ROLL 0</div>
       <div id="toast"></div>
       <div id="prompt"></div>
@@ -81,7 +94,7 @@
           <div><label>HDG</label><b id="hdg-val">000</b></div>
         </div>
         <div class="panel weapons">
-          <div class="w-row"><label>PLASMA</label><div class="bar heat"><i id="heat-bar"></i></div></div>
+          <div class="w-row"><label id="wpn-label">1 PULSE</label><div class="bar heat"><i id="heat-bar"></i></div></div>
           <div class="w-row"><label>MISSILES</label><b id="missile-val">0</b></div>
           <div class="w-row"><label>CARGO</label><b id="cargo-val">0</b></div>
           <div class="w-row"><label>CAM</label><b id="cam-val">CHASE</b></div>
@@ -90,13 +103,14 @@
       </footer>
 
       <div class="hud-actions">
+        <button type="button" id="btn-combat" title="Combat mode">COMBAT</button>
         <button type="button" id="btn-cam" title="Camera">CAM</button>
         <button type="button" id="btn-map" title="Colony map">MAP</button>
         <button type="button" id="btn-touch" title="Toggle touch controls">TOUCH</button>
         <button type="button" id="btn-help" title="Help">?</button>
         <button type="button" data-mute title="Mute">MUTE</button>
       </div>
-      <div id="hint">CLICK TO STEER · H HELP</div>
+      <div id="hint">CLICK TO STEER · 1–4 WEAPONS · V COMBAT · H HELP</div>
       <div id="dmg"></div>
     </div>
 
@@ -113,7 +127,7 @@
           <canvas id="map-canvas" width="720" height="720"></canvas>
           <div id="map-list"></div>
         </div>
-        <p class="fine">Select a dome to drop a nav beam. Flight is held while the grid is open.</p>
+        <p class="fine">Select a dome to drop a nav beam. Flight is held while the grid is open. Cyan squares are salvage wrecks.</p>
       </div>
     </div>
 
@@ -136,21 +150,29 @@
             <p><kbd>W</kbd><kbd>S</kbd> main thrust · <kbd>A</kbd><kbd>D</kbd> strafe</p>
             <p><kbd>MOUSE</kbd> or <kbd>ARROWS</kbd> pitch and yaw</p>
             <p><kbd>SPACE</kbd> afterburner and climb · <kbd>SHIFT</kbd> descend</p>
-            <p><kbd>E</kbd> toggle hover lock — it holds altitude for you</p>
+            <p><kbd>E</kbd> toggle hover lock — Easy Mode also hovers when you release the stick</p>
             <p><kbd>C</kbd> chase, nose, and tactical cameras</p>
+            <p>Easy / Standard / Veteran is chosen on the launch screen</p>
           </section>
           <section>
             <h3>FIGHT &amp; SALVAGE</h3>
-            <p><kbd>F</kbd> or left click — twin plasma</p>
-            <p><kbd>Q</kbd> or right click — homing missiles</p>
-            <p>Keep a hostile in the reticle to lock</p>
-            <p><kbd>T</kbd> tractor beam on ICE wrecks, or land beside them</p>
+            <p><kbd>V</kbd> Combat Mode — tactical camera, lead reticle, off-screen arrow</p>
+            <p><kbd>1</kbd> Pulse · <kbd>2</kbd> Plasma · <kbd>3</kbd> Missile · <kbd>4</kbd> EMP</p>
+            <p><kbd>F</kbd> or left click fires the selected weapon</p>
+            <p><kbd>T</kbd> tractor beam on wrecks, or land beside them</p>
+            <p>Follow the colored light beams to crashed haulers, sats, rovers, pods, and crystal sites</p>
+          </section>
+          <section>
+            <h3>ICE vs WATER</h3>
+            <p><b>ICE CRYSTALS</b> are rare exotic mission and reactor cores salvaged from surface wrecks. They are not drinking water.</p>
+            <p><b>WATER</b> is the bulk colony life-support trade commodity: drums for hydroponics, drinking stores, and dome reserves.</p>
+            <p>Titanium, He-3 cells, med-pods, shield cores, and tech relics also sell at colonies. Med-pods patch hull; shield cores recharge the barrier.</p>
           </section>
           <section>
             <h3>COLONIES</h3>
             <p>Domes lose O2, power, and supplies in real time</p>
             <p>Land on the lit pad to open the terminal</p>
-            <p>Sell ICE, buy what a dying dome needs, then hit RELIEF</p>
+            <p>Sell salvage, buy what a dying dome needs, then hit RELIEF</p>
             <p><kbd>M</kbd> map in flight · terminal when docked</p>
             <p><kbd>P</kbd> pause · progress saves on this browser</p>
           </section>
@@ -166,8 +188,15 @@
       </div>
     </div>
 
+    <div id="weapon-bar" hidden>
+      <button type="button" data-weapon="1" class="active"><b>1</b><span>PULSE</span></button>
+      <button type="button" data-weapon="2"><b>2</b><span>PLASMA</span></button>
+      <button type="button" data-weapon="3"><b>3</b><span>MISSILE</span></button>
+      <button type="button" data-weapon="4"><b>4</b><span>EMP</span></button>
+    </div>
+
     <div id="touch">
-      <div id="touch-hint" hidden>Left stick: Fly • Drag right: Steer • Hold BOOST / FIRE</div>
+      <div id="touch-hint" hidden>Left stick: Fly • Drag right: Steer • COMBAT • 1–4 weapons • FIRE</div>
       <div id="look-zone" class="look-zone" aria-label="Drag to steer"></div>
       <div id="stick-zone" class="stick-zone">
         <div id="stick-left" class="stick">
@@ -179,7 +208,7 @@
         <button type="button" data-touch="boost">CLIMB / BOOST</button>
         <button type="button" data-touch="down">DESCEND</button>
         <button type="button" data-touch="fire">FIRE</button>
-        <button type="button" data-touch="missile">MISSILE</button>
+        <button type="button" data-touch="combat" id="touch-combat">COMBAT</button>
         <button type="button" data-touch="map">MAP</button>
         <button type="button" data-touch="land" id="touch-land" hidden>LAND / DOCK</button>
       </div>

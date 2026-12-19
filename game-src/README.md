@@ -1,6 +1,6 @@
 # LUNAR DROP 2088
 
-A free, ad-free 3D lunar colony-rescue flight game. Fly an open sunlit regolith basin, answer distress calls from pressurized domes, salvage ICE crystals, and upgrade the dropship.
+A free, ad-free 3D lunar colony-rescue flight game. Fly an open sunlit regolith basin, answer distress calls from pressurized domes, salvage wrecks, and upgrade the dropship.
 
 ```bash
 npm install
@@ -16,10 +16,15 @@ npm run preview
 
 ## Flight
 
+- Choose **EASY** (default), **STANDARD**, or **VETERAN** on the launch screen
 - `WASD` thrust and strafe, mouse or arrows to steer
 - `Space` afterburner and climb, `Shift` descend
+- Easy Mode auto-levels and hovers when you release the stick
 - `E` hover lock, `C` camera, `M` colony map or dock terminal
-- `F` / left click plasma, `Q` / right click missiles, `T` tractor beam
+- `V` Combat Mode, `1`–`4` weapons (Pulse, Plasma, Missile, EMP)
+- `F` / left click fire, `T` tractor beam
 - `P` pause. Progress is stored in this browser.
 
-Phones show a left **MOVE** stick (up flies forward, down brakes, left/right turn), right-side drag to steer, and big **CLIMB / BOOST**, **DESCEND**, **FIRE**, and **MISSILE** buttons. Land on a glowing pad to trade, deliver relief, and buy shipyard upgrades.
+**ICE Crystals** are rare exotic mission/power cores from surface wrecks. **Water** is bulk colony life-support. They are different cargo.
+
+Phones show a left **MOVE** stick, right-side drag to steer, **COMBAT**, numbered weapons `1`–`4`, and **FIRE**. Land on a glowing pad to trade, deliver relief, and buy shipyard upgrades.
