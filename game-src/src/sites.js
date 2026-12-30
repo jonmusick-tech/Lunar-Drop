@@ -274,12 +274,14 @@ const BEACON_COLORS = {
 
 function wreckMats() {
   return {
-    metal: new THREE.MeshStandardMaterial({ color: 0x5a5048, metalness: 0.58, roughness: 0.58 }),
-    dark: new THREE.MeshStandardMaterial({ color: 0x221c1a, metalness: 0.42, roughness: 0.7 }),
-    rust: new THREE.MeshStandardMaterial({ color: 0x6a3a28, metalness: 0.4, roughness: 0.72 }),
+    metal: new THREE.MeshStandardMaterial({ color: 0x6a5e54, metalness: 0.7, roughness: 0.46, envMapIntensity: 0.8 }),
+    dark: new THREE.MeshStandardMaterial({ color: 0x1a1614, metalness: 0.5, roughness: 0.62 }),
+    rust: new THREE.MeshStandardMaterial({ color: 0x7a422c, metalness: 0.48, roughness: 0.64, emissive: 0x2a1008, emissiveIntensity: 0.18 }),
     panel: new THREE.MeshStandardMaterial({
-      color: 0x1a2838, metalness: 0.55, roughness: 0.32, emissive: 0x102030, emissiveIntensity: 0.45,
+      color: 0x1a2838, metalness: 0.62, roughness: 0.26, emissive: 0x163048, emissiveIntensity: 0.7,
     }),
+    scorch: new THREE.MeshStandardMaterial({ color: 0x1a120e, metalness: 0.2, roughness: 0.92 }),
+    ember: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.7, 0.18), toneMapped: false }),
     ice: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 2.4, 2.8), toneMapped: false }),
     genesis: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.7, 2.15, 0.55), toneMapped: false }),
   };
@@ -302,6 +304,10 @@ function buildHauler(group, mats) {
   addWreckMesh(group, new THREE.BoxGeometry(1.6, 1.4, 1.6), mats.metal, 1.2, 1.15, 0.8, 0.4, 0.2, 0.1);
   addWreckMesh(group, new THREE.BoxGeometry(0.12, 1.8, 1.3), mats.dark, 3.1, 1.4, 0, 0, 0, -0.5);
   addWreckMesh(group, new THREE.CylinderGeometry(0.35, 0.4, 1.4, 8), mats.dark, -1.4, 0.2, 1.5, 0.8, 0, 0.4);
+  addWreckMesh(group, new THREE.BoxGeometry(3.2, 0.08, 1.6), mats.scorch, 0.4, 0.08, 0.2, 0, 0.2, 0.1);
+  addWreckMesh(group, new THREE.CylinderGeometry(0.55, 0.7, 1.8, 10), mats.rust, -2.6, 0.55, -0.8, 1.1, 0.3, 0.2);
+  addWreckMesh(group, new THREE.BoxGeometry(0.18, 0.18, 2.4), mats.metal, 2.2, 1.35, 0.6, 0.4, 0.5, 0.2);
+  addWreckMesh(group, new THREE.SphereGeometry(0.16, 8, 8), mats.ember, 1.1, 1.55, 0.7);
 }
 
 function buildSatellite(group, mats) {
@@ -311,6 +317,8 @@ function buildSatellite(group, mats) {
   addWreckMesh(group, new THREE.BoxGeometry(3.1, 0.06, 1.2), mats.panel, 2.4, 0.4, -0.8, -0.5, -0.2, 0.6);
   addWreckMesh(group, new THREE.CylinderGeometry(0.06, 0.08, 2.4, 6), mats.dark, 0.2, 1.8, -0.3, 0.4, 0, 0.2);
   addWreckMesh(group, new THREE.SphereGeometry(0.22, 8, 8), mats.ice, 0.2, 2.9, -0.6);
+  addWreckMesh(group, new THREE.BoxGeometry(0.9, 0.12, 0.7), mats.scorch, 0.2, 0.12, 0.3, 0.2, 0.4, 0);
+  addWreckMesh(group, new THREE.CylinderGeometry(0.08, 0.08, 1.6, 6), mats.metal, -0.8, 1.1, 0.4, 0.6, 0.2, 0.4);
 }
 
 function buildRover(group, mats) {
@@ -321,6 +329,8 @@ function buildRover(group, mats) {
   addWreckMesh(group, wheel, mats.dark, 1.15, 0.28, 1.05, 0.4, 0, Math.PI / 2);
   addWreckMesh(group, wheel, mats.dark, -1.05, 0.55, -1.1, 0.8, 0.2, 1.2);
   addWreckMesh(group, new THREE.CylinderGeometry(0.05, 0.07, 1.8, 6), mats.metal, 0.8, 1.5, -0.2, 0.5, 0, 0.3);
+  addWreckMesh(group, new THREE.BoxGeometry(1.4, 0.08, 0.9), mats.scorch, 0.2, 0.08, 0.1);
+  addWreckMesh(group, new THREE.SphereGeometry(0.12, 8, 8), mats.ember, -0.4, 1.25, 0.2);
 }
 
 function buildPod(group, mats) {
@@ -426,6 +436,7 @@ export class Sites {
     this.wrecks = data.wrecks;
     this.waypoint = null;
     this.respawnSeq = 0;
+    this.wreckLights = true;
     this._cam = new THREE.Vector3();
     for (const c of this.colonies) scene.add(buildColony(c));
     this.wrecks.forEach((w, i) => scene.add(buildWreck(w, i * 0.7)));
@@ -614,7 +625,7 @@ export class Sites {
         const d = Math.hypot(camera.position.x - w.x, camera.position.z - w.z);
         const pulse = 0.55 + 0.45 * Math.sin(t * 3.2 + w.x);
         const flash = w.impactFlash > 0 ? 1.8 + w.impactFlash : 1;
-        w.light.intensity = (d < 420 ? 10 + pulse * 10 : 4) * flash;
+        w.light.intensity = this.wreckLights === false ? 0 : (d < 420 ? 14 + pulse * 12 : 5) * flash;
         if (w.beam) {
           w.beam.visible = true;
           w.beam.material.opacity = (0.22 + pulse * 0.28) * (w.darkSide ? 1.25 : 1) * flash;

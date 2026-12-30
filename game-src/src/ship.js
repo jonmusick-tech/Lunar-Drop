@@ -261,6 +261,35 @@ export class Ship {
     add(this.group, new THREE.SphereGeometry(0.15, 12, 10, 0, Math.PI), dark, 0, 1.62, 0.62, Math.PI);
     add(this.group, new THREE.BoxGeometry(0.55, 0.08, 0.22), dark, 0, 0.95, -0.15);
 
+    const greeble = new THREE.MeshStandardMaterial({
+      color: 0x6d7886, metalness: 0.84, roughness: 0.3, envMapIntensity: 1.25,
+    });
+    add(this.group, new THREE.BoxGeometry(0.42, 0.16, 0.72), greeble, -0.62, 0.92, 0.55);
+    add(this.group, new THREE.BoxGeometry(0.42, 0.16, 0.72), greeble, 0.62, 0.92, 0.55);
+    add(this.group, new THREE.BoxGeometry(1.55, 0.08, 0.18), dark, 0, 0.92, 0.95);
+    add(this.group, new THREE.CylinderGeometry(0.18, 0.22, 0.55, 12), metal, -2.55, 0.08, 0.42, 0, 0, Math.PI / 2);
+    add(this.group, new THREE.CylinderGeometry(0.18, 0.22, 0.55, 12), metal, 2.55, 0.08, 0.42, 0, 0, Math.PI / 2);
+    add(this.group, new THREE.BoxGeometry(0.08, 0.42, 1.55), armor, -1.22, 0.08, 0.15);
+    add(this.group, new THREE.BoxGeometry(0.08, 0.42, 1.55), armor, 1.22, 0.08, 0.15);
+    add(this.group, new THREE.TorusGeometry(0.28, 0.035, 8, 16), metal, -1.38, -0.06, 2.42, Math.PI / 2);
+    add(this.group, new THREE.TorusGeometry(0.28, 0.035, 8, 16), metal, 1.38, -0.06, 2.42, Math.PI / 2);
+    add(this.group, new THREE.BoxGeometry(0.7, 0.06, 0.22), stripe, 0, -0.18, -2.15);
+    const dish = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8, 0, Math.PI), metal);
+    dish.position.set(0.38, 1.42, 0.62);
+    dish.rotation.x = -0.7;
+    this.group.add(dish);
+    const cabinGlow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.28, 12, 10),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 1.4, 1.8), toneMapped: false, transparent: true, opacity: 0.55 }),
+    );
+    cabinGlow.position.set(0, 0.78, -1.05);
+    this.group.add(cabinGlow);
+    this.engineLightL = new THREE.PointLight(0x66e7ff, 1.6, 10, 2);
+    this.engineLightR = new THREE.PointLight(0x66e7ff, 1.6, 10, 2);
+    this.engineLightL.position.set(-1.38, -0.06, 2.5);
+    this.engineLightR.position.set(1.38, -0.06, 2.5);
+    this.group.add(this.engineLightL, this.engineLightR);
+
     const navGeo = new THREE.SphereGeometry(0.075, 10, 10);
     this.navRed = new THREE.Mesh(navGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.12, 0.1), toneMapped: false }));
     this.navRed.position.set(-3.15, 0.1, 0.28);
@@ -457,7 +486,7 @@ export class Ship {
         this.velocity.x -= (this.velocity.x / idle) * drop;
         this.velocity.z -= (this.velocity.z / idle) * drop;
       }
-      if (Math.hypot(this.velocity.x, this.velocity.z) < (d.id === 'easy' ? 1.8 : 0.55)) {
+      if (Math.hypot(this.velocity.x, this.velocity.z) < (d.id === 'easy' ? 0.55 : 0.35)) {
         this.velocity.x = 0;
         this.velocity.z = 0;
       }
@@ -609,7 +638,12 @@ export class Ship {
     this.strobe.visible = strobeOn;
     this.strobeTail.visible = Math.sin(this.time * 7.2 + 1.2) > 0.55;
     const aglFactor = clamp(1 - agl / 42, 0, 1);
-    this.spot.intensity = aglFactor * (32 + this.engine * 54);
+    this.spot.intensity = aglFactor * (38 + this.engine * 62);
+    if (this.engineLightL) {
+      const glow = 0.8 + this.engine * 3.4;
+      this.engineLightL.intensity = glow;
+      this.engineLightR.intensity = glow;
+    }
     if (ctrl) {
       const map = {
         up: ctrl.vertical > 0.2 || ctrl.boost ? 1 : 0,

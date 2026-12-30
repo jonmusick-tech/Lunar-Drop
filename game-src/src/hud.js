@@ -67,8 +67,12 @@ export class HUD {
     document.getElementById('terminal').hidden = !game.terminalOpen;
     document.getElementById('help').hidden = !game.helpOpen;
     document.getElementById('pause-screen').hidden = !game.paused;
+    const pauseScore = document.getElementById('pause-score');
+    if (pauseScore) pauseScore.textContent = `SCORE ${String(game.score).padStart(6, '0')}  ·  HIGH ${String(game.highScore).padStart(6, '0')}`;
+    const howto = document.getElementById('howto');
+    if (howto) howto.hidden = !game.howtoOpen;
     document.getElementById('fatal').hidden = game.mode !== 'dead';
-    const uiOpen = game.mapOpen || game.terminalOpen || game.helpOpen || game.paused;
+    const uiOpen = game.mapOpen || game.terminalOpen || game.helpOpen || game.howtoOpen || game.paused;
     document.body.classList.toggle('ui-open', uiOpen || game.victoryOpen);
     const victory = document.getElementById('victory');
     if (victory) victory.hidden = !game.victoryOpen;
@@ -189,7 +193,7 @@ export class HUD {
     if (game.mapOpen) this.drawMap(game);
     if (game.terminalOpen) this.liveTerminal(game);
     const hint = document.getElementById('hint');
-    hint.hidden = game.missionTime > 14 || game.helpOpen;
+    hint.hidden = game.missionTime > 14 || game.helpOpen || game.howtoOpen;
     const landBtn = document.getElementById('touch-land');
     if (landBtn) {
       const pad = game.sites.padUnder(ship.group.position.x, ship.group.position.z)

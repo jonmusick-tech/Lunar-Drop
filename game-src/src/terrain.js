@@ -64,6 +64,10 @@ const WRECK_NAMES = [
   'CRYSTAL HELIOS', 'HAULER BRACK', 'POD NYX-9', 'ROVER ICARUS', 'SAT SABLE',
   'CRYSTAL MARLOWE', 'HAULER TETHYS', 'POD OAS-11', 'ROVER KEPLER', 'SAT RELAY-3',
   'CRYSTAL SHADE', 'HAULER ORCUS',
+  'POD LYRA-6', 'ROVER ATLAS', 'SAT KEEL-4', 'CRYSTAL VESPER',
+  'HAULER NIOBE', 'BARGE PALLAS', 'POD RHEA-8', 'ROVER SOLON',
+  'SAT ION-22', 'CRYSTAL CINDER', 'HAULER MANTLE', 'POD OAS-19',
+  'ROVER HADES', 'SAT RELAY-9', 'CRYSTAL UMBRA', 'HAULER FORGE',
 ];
 
 function makeCraters(rng, colonies) {
@@ -155,7 +159,7 @@ function planWrecks(rng, colonies) {
       x = Math.cos(ang) * rad;
       z = Math.sin(ang) * rad;
       const nearColony = colonies.some((c) => Math.hypot(c.x - x, c.z - z) < 130);
-      const nearWreck = wrecks.some((w) => Math.hypot(w.x - x, w.z - z) < 145);
+      const nearWreck = wrecks.some((w) => Math.hypot(w.x - x, w.z - z) < 112);
       if (!nearColony && !nearWreck) break;
     }
     const type = WRECK_TYPES[i % WRECK_TYPES.length];
@@ -262,8 +266,7 @@ function microHeight(x, y) {
   return h;
 }
 
-function makeDetailTextures() {
-  const N = 512;
+function makeDetailTextures(N = 512, anisotropy = 8) {
   const field = new Float32Array(N * N);
   for (let y = 0; y < N; y++) {
     const wz = (y / N) * TILE;
@@ -291,11 +294,13 @@ function makeDetailTextures() {
       nz /= len;
       const i = (y * N + x) * 4;
       const grit = hash2(x, y);
-      let shade = 128 + h * 160 + (grit - 0.5) * 26;
-      shade = clamp(shade, 86, 198);
-      albedo[i] = shade;
-      albedo[i + 1] = shade - 1;
-      albedo[i + 2] = shade + 3;
+      const vein = hash2(x * 0.37, y * 0.41);
+      let shade = 128 + h * 168 + (grit - 0.5) * 30;
+      shade = clamp(shade, 78, 210);
+      const warm = vein > 0.72 ? 10 : vein < 0.18 ? -6 : 0;
+      albedo[i] = clamp(shade + warm, 70, 220);
+      albedo[i + 1] = clamp(shade - 2 + warm * 0.4, 68, 214);
+      albedo[i + 2] = clamp(shade + 6 - warm * 0.5, 74, 224);
       albedo[i + 3] = 255;
       normal[i] = (nx * 0.5 + 0.5) * 255;
       normal[i + 1] = (ny * 0.5 + 0.5) * 255;
@@ -312,7 +317,7 @@ function makeDetailTextures() {
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.magFilter = THREE.LinearFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.anisotropy = 8;
+    tex.anisotropy = anisotropy;
     tex.needsUpdate = true;
     tex.generateMipmaps = true;
     return tex;
@@ -324,8 +329,8 @@ function makeDetailTextures() {
   };
 }
 
-function buildMesh(heightAt, textures) {
-  const geo = new THREE.PlaneGeometry(WORLD, WORLD, SEG, SEG);
+function buildMesh(heightAt, textures, seg = SEG) {
+  const geo = new THREE.PlaneGeometry(WORLD, WORLD, seg, seg);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
   const uv = geo.attributes.uv;
@@ -339,29 +344,34 @@ function buildMesh(heightAt, textures) {
     pos.setY(i, y);
     uv.setXY(i, x / TILE, z / TILE);
   }
-  const stride = SEG + 1;
+  const stride = seg + 1;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const z = pos.getZ(i);
     const col = i % stride;
     const row = (i / stride) | 0;
     const iL = row * stride + Math.max(0, col - 1);
-    const iR = row * stride + Math.min(SEG, col + 1);
+    const iR = row * stride + Math.min(seg, col + 1);
     const iD = Math.max(0, row - 1) * stride + col;
-    const iU = Math.min(SEG, row + 1) * stride + col;
+    const iU = Math.min(seg, row + 1) * stride + col;
     const slope = Math.abs(heights[iL] - heights[iR]) + Math.abs(heights[iD] - heights[iU]);
     const h = heights[i];
     const t = smoothstep(-24, 36, h);
-    const maria = [0.42, 0.43, 0.46];
-    const high = [0.86, 0.83, 0.78];
+    const maria = [0.34, 0.36, 0.42];
+    const high = [0.9, 0.86, 0.78];
+    const basin = [0.28, 0.3, 0.36];
     let r = lerp(maria[0], high[0], t);
     let g = lerp(maria[1], high[1], t);
     let b = lerp(maria[2], high[2], t);
-    const rock = clamp(slope / 10, 0, 1);
-    r = lerp(r, Math.min(1, r + 0.14), rock);
-    g = lerp(g, Math.min(1, g + 0.12), rock);
+    const deep = smoothstep(-8, -42, h);
+    r = lerp(r, basin[0], deep);
+    g = lerp(g, basin[1], deep);
+    b = lerp(b, basin[2], deep);
+    const rock = clamp(slope / 8.5, 0, 1);
+    r = lerp(r, Math.min(1, r + 0.18), rock);
+    g = lerp(g, Math.min(1, g + 0.14), rock);
     b = lerp(b, Math.min(1, b + 0.1), rock);
-    const speck = 0.92 + hash2(i, i * 3) * 0.12;
+    const speck = 0.9 + hash2(i, i * 3) * 0.16;
     colors[i * 3] = r * speck;
     colors[i * 3 + 1] = g * speck;
     colors[i * 3 + 2] = b * speck;
@@ -376,7 +386,8 @@ function buildMesh(heightAt, textures) {
     metalness: 0.04,
     vertexColors: true,
   });
-  mat.normalScale.set(1.35, -1.35);
+  mat.normalScale.set(1.72, -1.72);
+  mat.envMapIntensity = 0.42;
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   mesh.castShadow = true;
@@ -384,13 +395,14 @@ function buildMesh(heightAt, textures) {
   return mesh;
 }
 
-function buildRocks(heightAt, craters, colonies, rng) {
-  const geo = new THREE.DodecahedronGeometry(1, 0);
-  const mat = new THREE.MeshStandardMaterial({ color: 0x8a8680, roughness: 0.9, metalness: 0.06 });
-  const count = 420;
+function buildRocks(heightAt, craters, colonies, rng, count = 420) {
+  const geo = new THREE.DodecahedronGeometry(1, 1);
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x8a8680, roughness: 0.86, metalness: 0.08, envMapIntensity: 0.35,
+  });
   const mesh = new THREE.InstancedMesh(geo, mat, count);
   mesh.receiveShadow = true;
-  mesh.castShadow = false;
+  mesh.castShadow = true;
   const dummy = new THREE.Object3D();
   let n = 0;
   const blocked = (x, z, rad) => colonies.some((c) => Math.hypot(c.x - x, c.z - z) < rad || Math.hypot(c.padX - x, c.padZ - z) < rad);
@@ -470,11 +482,15 @@ function buildAbyss() {
   return mesh;
 }
 
-export function createTerrain() {
+export function createTerrain(quality = {}) {
   const rng = mulberry32(SEED);
   const colonies = planColonies();
   const craters = makeCraters(rng, colonies);
   const wrecks = planWrecks(rng, colonies);
+  const seg = quality.terrainSeg || SEG;
+  const texSize = quality.texSize || 512;
+  const anisotropy = quality.anisotropy || 8;
+  const rockCount = quality.rocks || 420;
   const raw = (x, z) => macro(x, z, craters) + moonCurve(x, z);
   for (const c of colonies) c.groundY = raw(c.x, c.z);
   for (const w of wrecks) w.groundY = raw(w.x, w.z);
@@ -496,9 +512,9 @@ export function createTerrain() {
     return h;
   };
 
-  const textures = makeDetailTextures();
-  const mesh = buildMesh(heightAt, textures);
-  const rocks = buildRocks(heightAt, craters, colonies, rng);
+  const textures = makeDetailTextures(texSize, anisotropy);
+  const mesh = buildMesh(heightAt, textures, seg);
+  const rocks = buildRocks(heightAt, craters, colonies, rng, rockCount);
   const mapCanvas = buildMap(heightAt);
   const abyss = buildAbyss();
   const refreshSiteHeights = () => {
