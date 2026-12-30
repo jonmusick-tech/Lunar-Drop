@@ -32,11 +32,13 @@ test.describe('desktop smoke', () => {
     await launch(page);
     const before = await page.evaluate(() => window.__LUNAR__.state());
     await page.keyboard.down('KeyW');
-    await page.waitForTimeout(1200);
+    await expect.poll(async () => {
+      const now = await page.evaluate(() => window.__LUNAR__.state());
+      return Math.hypot(now.pos[0] - before.pos[0], now.pos[2] - before.pos[2]);
+    }, { timeout: 8000 }).toBeGreaterThan(0.25);
     const moving = await page.evaluate(() => window.__LUNAR__.state());
     await page.keyboard.up('KeyW');
     expect(moving.speed).toBeGreaterThan(1);
-    expect(Math.hypot(moving.pos[0] - before.pos[0], moving.pos[2] - before.pos[2])).toBeGreaterThan(0.25);
 
     await page.keyboard.press('Digit2');
     await expect.poll(async () => (await page.evaluate(() => window.__LUNAR__.state())).weapon).toBe(2);
