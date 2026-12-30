@@ -106,8 +106,8 @@ const atmoFragment = /* glsl */ `
     float fres = pow(1.0 - abs(dot(normalize(vNormalW), viewDir)), 2.35);
     float lit = smoothstep(-0.25, 0.55, dot(sp, normalize(uSun)));
     vec3 glow = mix(vec3(1.0, 0.42, 0.22), vec3(0.32, 0.58, 1.0), lit);
-    float alpha = fres * (0.28 + lit * 0.72);
-    gl_FragColor = vec4(glow * (1.1 + fres), alpha);
+    float alpha = fres * (0.38 + lit * 0.82);
+    gl_FragColor = vec4(glow * (1.35 + fres * 1.2), alpha);
   }
 `;
 
@@ -148,9 +148,8 @@ function starMaterial() {
   });
 }
 
-function buildStars() {
+function buildStars(count = 8600) {
   const rng = mulberry32(2088 * 3 + 11);
-  const count = 8600;
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
@@ -190,8 +189,8 @@ function buildStars() {
       colors[n * 3 + 2] = 1.0;
     }
     const bright = milky ? 0.25 + rng() * 0.45 : rng();
-    sizes[n] = (bright > 0.97 ? 3.1 : bright > 0.85 ? 2.05 : 1.28) * (milky ? 0.85 : 1);
-    brights[n] = milky ? 0.4 + bright * 0.55 : 0.55 + bright * 1.5;
+    sizes[n] = (bright > 0.97 ? 3.6 : bright > 0.85 ? 2.35 : 1.38) * (milky ? 0.9 : 1);
+    brights[n] = milky ? 0.48 + bright * 0.7 : 0.62 + bright * 1.85;
     n++;
   }
   const geo = new THREE.BufferGeometry();
@@ -206,8 +205,76 @@ function buildStars() {
   return points;
 }
 
-function buildEarth() {
-  const geo = new THREE.SphereGeometry(EARTH_RADIUS, 96, 64);
+function buildMilkyWay() {
+  const geo = new THREE.SphereGeometry(12400, 32, 20);
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {},
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vec3 n = normalize(vec3(0.22, 0.62, 0.75));
+        float band = exp(-pow(dot(vDir, n) * 4.6, 2.0));
+        float dust = 0.55 + 0.45 * sin(vDir.x * 18.0 + vDir.z * 11.0);
+        vec3 col = mix(vec3(0.18, 0.22, 0.42), vec3(0.72, 0.58, 0.42), dust);
+        gl_FragColor = vec4(col * band * 0.55, band * 0.42);
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -12;
+  mesh.name = 'milky-way';
+  return mesh;
+}
+
+function buildHorizonHaze() {
+  const geo = new THREE.SphereGeometry(1, 24, 16);
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uSun: { value: SUN_DIR.clone() },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 vDir;
+      uniform vec3 uSun;
+      void main() {
+        float horizon = pow(1.0 - abs(vDir.y), 3.4);
+        float sun = pow(max(dot(normalize(vDir), normalize(uSun)), 0.0), 8.0);
+        vec3 col = mix(vec3(0.04, 0.05, 0.08), vec3(0.55, 0.38, 0.22), sun);
+        gl_FragColor = vec4(col, horizon * 0.28 + sun * 0.08);
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.scale.setScalar(11800);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -8;
+  mesh.name = 'horizon-haze';
+  return mesh;
+}
+
+function buildEarth(seg = 96) {
+  const geo = new THREE.SphereGeometry(EARTH_RADIUS, seg, Math.round(seg * 0.66));
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uSun: { value: SUN_DIR.clone() },
@@ -221,7 +288,7 @@ function buildEarth() {
   earth.position.copy(EARTH_POS);
   earth.name = 'earth';
 
-  const atmoGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.055, 64, 48);
+  const atmoGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.07, Math.max(32, seg - 16), Math.max(24, Math.round(seg * 0.5)));
   const atmoMat = new THREE.ShaderMaterial({
     uniforms: {
       uSun: { value: SUN_DIR.clone() },
@@ -239,7 +306,7 @@ function buildEarth() {
   atmo.renderOrder = 1;
   atmo.name = 'atmosphere';
 
-  const cloudGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.018, 64, 48);
+  const cloudGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.018, Math.max(32, seg - 16), Math.max(24, Math.round(seg * 0.5)));
   const cloudMat = new THREE.ShaderMaterial({
     uniforms: {
       uSun: { value: SUN_DIR.clone() },
@@ -326,17 +393,20 @@ function buildSun() {
   });
   const sprite = new THREE.Sprite(mat);
   sprite.position.copy(SUN_DIR).multiplyScalar(9800);
-  sprite.scale.set(520, 520, 1);
+  sprite.scale.set(780, 780, 1);
   sprite.renderOrder = -5;
   sprite.name = 'sun';
   return sprite;
 }
 
-export function createSky(scene) {
-  const stars = buildStars();
-  const { earth, atmo, clouds, mat, atmoMat, cloudMat } = buildEarth();
+export function createSky(scene, quality = {}) {
+  const stars = buildStars(quality.stars || 8600);
+  const milky = buildMilkyWay();
+  const haze = buildHorizonHaze();
+  haze.visible = quality.haze !== false;
+  const { earth, atmo, clouds, mat, atmoMat, cloudMat } = buildEarth(quality.earthSeg || 96);
   const sun = buildSun();
-  scene.add(stars, earth, clouds, atmo, sun);
+  scene.add(stars, milky, haze, earth, clouds, atmo, sun);
 
   const rim = new THREE.Mesh(
     new THREE.SphereGeometry(1, 24, 16),
@@ -351,15 +421,16 @@ export function createSky(scene) {
   rim.visible = false;
   scene.add(rim);
 
-  const sunLight = new THREE.DirectionalLight(0xfff2df, 5.4);
+  const sunLight = new THREE.DirectionalLight(0xfff1d6, 6.35);
   sunLight.name = 'sun-light';
-  sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
-  sunLight.shadow.bias = -0.00018;
-  sunLight.shadow.normalBias = 0.045;
-  sunLight.shadow.camera.near = 20;
-  sunLight.shadow.camera.far = 460;
-  const extent = 120;
+  sunLight.castShadow = quality.shadows !== false;
+  const shadowSize = quality.shadowSize || 2048;
+  sunLight.shadow.mapSize.set(shadowSize, shadowSize);
+  sunLight.shadow.bias = -0.00022;
+  sunLight.shadow.normalBias = 0.038;
+  sunLight.shadow.camera.near = 12;
+  sunLight.shadow.camera.far = 520;
+  const extent = quality.shadowExtent || 120;
   sunLight.shadow.camera.left = -extent;
   sunLight.shadow.camera.right = extent;
   sunLight.shadow.camera.top = extent;
@@ -368,26 +439,30 @@ export function createSky(scene) {
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  const earthShine = new THREE.DirectionalLight(0x7ea6d8, 0.42);
+  const earthShine = new THREE.DirectionalLight(0x8eb8ee, 0.58);
   earthShine.name = 'earthshine';
   earthShine.position.copy(EARTH_POS);
   scene.add(earthShine);
   scene.add(earthShine.target);
 
-  const hemi = new THREE.HemisphereLight(0x2a3850, 0x0a0b10, 0.22);
+  const hemi = new THREE.HemisphereLight(0x3a4c6c, 0x1a1612, 0.34);
   scene.add(hemi);
-  const rimLight = new THREE.DirectionalLight(0x9eb6d8, 0.38);
+  const rimLight = new THREE.DirectionalLight(0xb7c8ea, 0.52);
   rimLight.position.set(-0.4, 0.15, -0.8);
   scene.add(rimLight);
 
   return {
     stars,
+    milky,
+    haze,
     earth,
     clouds,
     atmo,
     sun,
     sunLight,
     earthShine,
+    hemi,
+    rimLight,
     update(camera, time) {
       mat.uniforms.uCam.value.copy(camera.position);
       mat.uniforms.uTime.value = time;
@@ -396,6 +471,7 @@ export function createSky(scene) {
       cloudMat.uniforms.uTime.value = time;
       clouds.rotation.y = time * 0.012;
       stars.rotation.y = time * 0.002;
+      milky.rotation.y = time * 0.0014;
     },
     follow(target) {
       sunLight.position.set(
@@ -408,11 +484,30 @@ export function createSky(scene) {
     },
     setNight(amount) {
       const n = Math.max(0, Math.min(1, amount || 0));
-      sunLight.intensity = 5.4 * (1 - n * 0.92);
-      hemi.intensity = 0.22 * (1 - n * 0.55) + n * 0.06;
-      rimLight.intensity = 0.38 * (1 - n * 0.4);
-      earthShine.intensity = 0.42 + n * 0.28;
+      sunLight.intensity = 6.35 * (1 - n * 0.92);
+      hemi.intensity = 0.34 * (1 - n * 0.55) + n * 0.08;
+      rimLight.intensity = 0.52 * (1 - n * 0.4);
+      earthShine.intensity = 0.58 + n * 0.32;
       sun.material.opacity = 1 - n * 0.75;
+      haze.material.opacity = 1 - n * 0.35;
+    },
+    applyQuality(next) {
+      sunLight.castShadow = next.shadows !== false;
+      const size = next.shadowSize || 2048;
+      if (sunLight.shadow.mapSize.x !== size) {
+        sunLight.shadow.mapSize.set(size, size);
+        if (sunLight.shadow.map) {
+          sunLight.shadow.map.dispose();
+          sunLight.shadow.map = null;
+        }
+      }
+      const ext = next.shadowExtent || 120;
+      sunLight.shadow.camera.left = -ext;
+      sunLight.shadow.camera.right = ext;
+      sunLight.shadow.camera.top = ext;
+      sunLight.shadow.camera.bottom = -ext;
+      sunLight.shadow.camera.updateProjectionMatrix();
+      haze.visible = next.haze !== false;
     },
   };
 }
@@ -465,6 +560,6 @@ export function installEnvironment(renderer, scene) {
   const env = pmrem.fromCubemap(cube);
   pmrem.dispose();
   scene.environment = env.texture;
-  scene.environmentIntensity = 0.72;
+  scene.environmentIntensity = 0.92;
   return env.texture;
 }

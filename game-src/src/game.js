@@ -21,6 +21,11 @@ import { Ship } from './ship.js';
 import { Sites } from './sites.js';
 import { createSky, installEnvironment } from './sky.js';
 import { createTerrain } from './terrain.js';
+import {
+  loadQualityPref, nextQualityPref, qualityLabel, resolveQuality, saveQualityPref,
+} from './quality.js';
+
+const HOWTO_KEY = 'lunar-drop-2088-howto';
 
 function haptic(pattern) {
   try {
@@ -30,8 +35,14 @@ function haptic(pattern) {
   }
 }
 
-const VignetteShader = {
-  uniforms: { tDiffuse: { value: null }, uStrength: { value: 0.72 } },
+const GradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uStrength: { value: 0.78 },
+    uTime: { value: 0 },
+    uGrain: { value: 0 },
+    uGrade: { value: 1 },
+  },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
     void main() {
@@ -42,13 +53,31 @@ const VignetteShader = {
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform float uStrength;
+    uniform float uTime;
+    uniform float uGrain;
+    uniform float uGrade;
     varying vec2 vUv;
+    float hash(vec2 p) {
+      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+    }
     void main() {
       vec4 color = texture2D(tDiffuse, vUv);
+      vec3 c = color.rgb;
+      if (uGrade > 0.5) {
+        c = (c - 0.5) * 1.08 + 0.5;
+        c.r *= 1.04;
+        c.b *= 1.06;
+        float luma = dot(c, vec3(0.22, 0.67, 0.11));
+        c = mix(vec3(luma), c, 1.12);
+      }
       vec2 p = vUv * 2.0 - 1.0;
-      float v = smoothstep(0.45, 1.2, dot(p, p));
-      color.rgb *= mix(1.0, 1.0 - v * 0.62, uStrength);
-      gl_FragColor = color;
+      float v = smoothstep(0.42, 1.22, dot(p, p));
+      c *= mix(1.0, 1.0 - v * 0.66, uStrength);
+      if (uGrain > 0.001) {
+        float g = hash(vUv * vec2(1920.0, 1080.0) + uTime) - 0.5;
+        c += g * uGrain;
+      }
+      gl_FragColor = vec4(c, color.a);
     }
   `,
 };
@@ -69,6 +98,7 @@ export class Game {
     this.mapOpen = false;
     this.terminalOpen = false;
     this.helpOpen = false;
+    this.howtoOpen = false;
     this.victoryOpen = false;
     this.victoryAck = false;
     this.evaActive = false;
@@ -85,6 +115,8 @@ export class Game {
     this.missiles = 8;
     this.difficultyId = loadDifficulty();
     this.difficulty = DIFFICULTIES[this.difficultyId];
+    this.qualityPref = loadQualityPref();
+    this.quality = resolveQuality(this.qualityPref);
     this.combatMode = false;
     this.combatCue = false;
     this.weapon = 1;
@@ -126,7 +158,7 @@ export class Game {
     this._lookReady = false;
     this.audio = new AudioBus();
     this.input = new Input(canvas);
-    this.input.canLock = () => this.mode === 'fly' && !this.terminalOpen && !this.mapOpen && !this.helpOpen && !this.paused && !this.victoryOpen && !this.evaActive;
+    this.input.canLock = () => this.mode === 'fly' && !this.terminalOpen && !this.mapOpen && !this.helpOpen && !this.howtoOpen && !this.paused && !this.victoryOpen && !this.evaActive;
     this.input.onTouchUsed = () => {
       this.audio.unlock();
       this._fadeTouchHint();
@@ -186,6 +218,17 @@ export class Game {
       this.helpOpen = !this.helpOpen;
       this.hud.syncChrome(this);
     });
+    this._bindTap(document.getElementById('btn-pause'), () => this.togglePause());
+    this._bindTap(document.getElementById('btn-gfx'), () => this.cycleQuality());
+    this._bindTap(document.getElementById('btn-quality'), () => this.cycleQuality());
+    this._bindTap(document.getElementById('btn-howto-skip'), () => this.closeHowto(true));
+    this._bindTap(document.getElementById('btn-howto-go'), () => this.closeHowto(true));
+    this._bindTap(document.getElementById('btn-pause-help'), () => {
+      this.paused = false;
+      this.helpOpen = true;
+      this.hud.syncChrome(this);
+    });
+    this._bindTap(document.getElementById('btn-pause-menu'), () => this.returnToMenu());
     this._bindTap(document.getElementById('help-close'), () => {
       this.helpOpen = false;
       this.hud.syncChrome(this);
@@ -223,6 +266,13 @@ export class Game {
       });
     });
     window.addEventListener('pagehide', () => this.saveGame());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.mode === 'fly' && !this.terminalOpen) {
+        this.paused = true;
+        this.hud.syncChrome(this);
+        this.saveGame();
+      }
+    });
   }
 
   async boot() {
@@ -230,27 +280,28 @@ export class Game {
     status('SCULPTING REGOLITH');
     await frame();
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
-    this.terrain = createTerrain();
+    this.terrain = createTerrain(this.quality);
     status('RAISING COLONY DOMES');
     await frame();
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
-      antialias: false,
+      antialias: this.quality.id === 'high' || this.quality.id === 'ultra',
       alpha: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.quality.pixelRatio));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setClearColor(0x000000, 1);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.toneMappingExposure = 1.16;
+    this.renderer.shadowMap.enabled = this.quality.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x000000);
+    if (this.quality.haze) this.scene.fog = new THREE.FogExp2(0x07090e, 0.00011);
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.2, 22000);
-    this.sky = createSky(this.scene);
+    this.sky = createSky(this.scene, this.quality);
     try {
       installEnvironment(this.renderer, this.scene);
     } catch {
@@ -283,12 +334,22 @@ export class Game {
     await frame();
     this._setupPost();
     window.addEventListener('resize', () => this._resize());
-    window.addEventListener('orientationchange', () => this._syncTouchUi());
+    window.addEventListener('orientationchange', () => {
+      this._resize();
+      if (this.mode === 'fly') {
+        this.paused = true;
+        this.hud.syncChrome(this);
+      }
+    });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => this._resize());
+    }
     this.mode = 'menu';
     this.ready = true;
     document.getElementById('loader').hidden = true;
     document.getElementById('menu').hidden = false;
     this._refreshMenu();
+    this._refreshQualityButtons();
     this.clock = new THREE.Clock();
     this._loop();
   }
@@ -298,21 +359,114 @@ export class Game {
     this.renderer.getSize(size);
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(size, 0.34, 0.42, 1.08);
-    this.bloom.threshold = 1.08;
-    this.bloom.strength = 0.34;
-    this.bloom.radius = 0.42;
+    this.bloom = new UnrealBloomPass(size, this.quality.bloomStrength, this.quality.bloomRadius, this.quality.bloomThreshold);
+    this.bloom.enabled = this.quality.bloom;
     this.composer.addPass(this.bloom);
-    this.composer.addPass(new ShaderPass(VignetteShader));
+    this.gradePass = new ShaderPass(GradeShader);
+    this.composer.addPass(this.gradePass);
     this.composer.addPass(new OutputPass());
+    this._applyQualityLive();
+  }
+
+  _applyQualityLive() {
+    const q = this.quality;
+    const dpr = Math.min(window.devicePixelRatio || 1, q.pixelRatio);
+    if (this.renderer) {
+      this.renderer.setPixelRatio(dpr);
+      this.renderer.shadowMap.enabled = q.shadows;
+      this.renderer.toneMappingExposure = q.id === 'low' ? 1.08 : 1.16;
+    }
+    if (this.composer) this.composer.setPixelRatio(dpr);
+    if (this.bloom) {
+      this.bloom.enabled = q.bloom;
+      this.bloom.strength = q.bloomStrength;
+      this.bloom.radius = q.bloomRadius;
+      this.bloom.threshold = q.bloomThreshold;
+    }
+    if (this.gradePass) {
+      this.gradePass.uniforms.uGrade.value = q.grade ? 1 : 0;
+      this.gradePass.uniforms.uGrain.value = q.grain ? 0.035 : 0;
+      this.gradePass.uniforms.uStrength.value = q.id === 'low' ? 0.62 : 0.8;
+    }
+    if (this.sky && this.sky.applyQuality) this.sky.applyQuality(q);
+    if (this.fx) this.fx.setBudget(q.particles, q.dust);
+    if (this.sites) this.sites.wreckLights = q.wreckLights;
+    if (this.scene) this.scene.fog = q.haze ? new THREE.FogExp2(0x07090e, 0.00011) : null;
+    this._refreshQualityButtons();
+  }
+
+  cycleQuality() {
+    this.qualityPref = nextQualityPref(this.qualityPref);
+    saveQualityPref(this.qualityPref);
+    this.quality = resolveQuality(this.qualityPref);
+    this._applyQualityLive();
+    this._resize();
+    this.hud.toast(`GRAPHICS ${qualityLabel(this.qualityPref, this.quality)}`);
+  }
+
+  _refreshQualityButtons() {
+    const label = `GFX ${qualityLabel(this.qualityPref, this.quality)}`;
+    const menuBtn = document.getElementById('btn-quality');
+    const hudBtn = document.getElementById('btn-gfx');
+    if (menuBtn) menuBtn.textContent = label;
+    if (hudBtn) hudBtn.textContent = this.quality.label;
+  }
+
+  togglePause() {
+    if (this.mode !== 'fly' || this.howtoOpen) return;
+    this.paused = !this.paused;
+    this.hud.syncChrome(this);
+  }
+
+  returnToMenu() {
+    this.saveGame();
+    this.paused = false;
+    this.mapOpen = false;
+    this.helpOpen = false;
+    this.terminalOpen = false;
+    this.howtoOpen = false;
+    this.mode = 'menu';
+    this.hud.setPlaying(false);
+    this._refreshMenu();
+    document.getElementById('menu').hidden = false;
+  }
+
+  closeHowto(mark) {
+    this.howtoOpen = false;
+    const el = document.getElementById('howto');
+    if (el) el.hidden = true;
+    if (mark) {
+      try { localStorage.setItem(HOWTO_KEY, '1'); } catch { /* private mode */ }
+    }
+    this.hud.syncChrome(this);
+  }
+
+  _maybeShowHowto() {
+    let seen = false;
+    try { seen = localStorage.getItem(HOWTO_KEY) === '1'; } catch { seen = false; }
+    const el = document.getElementById('howto');
+    if (!el) return;
+    if (seen) {
+      el.hidden = true;
+      this.howtoOpen = false;
+      return;
+    }
+    const touch = document.body.classList.contains('touch-ui');
+    const copy = document.getElementById('howto-copy');
+    if (copy) {
+      copy.innerHTML = touch
+        ? '<p><b>MOVE</b> — drag the left stick to fly.</p><p><b>STEER</b> — drag the right side of the screen.</p><p><b>FIRE</b> — tap FIRE. Weapons 1–4 sit on the bar. TRACTOR pulls salvage.</p><p><b>MISSION</b> — follow the light beams, land on a glowing pad, stabilize 8 colonies.</p>'
+        : '<p><b>MOVE</b> — WASD thrust and strafe. Mouse or arrows steer.</p><p><b>FIRE</b> — F or click. 1–4 select Pulse, Plasma, Missile, EMP. V is Combat Mode.</p><p><b>ALTITUDE</b> — Space climbs, Shift descends. E toggles hover.</p><p><b>MISSION</b> — follow the light beams, land on a glowing pad, stabilize 8 colonies.</p>';
+    }
+    el.hidden = false;
+    this.howtoOpen = true;
   }
 
   _resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
     this._syncTouchUi();
-    const coarse = document.body.classList.contains('touch-ui') || matchMedia('(pointer: coarse)').matches;
-    const dpr = Math.min(window.devicePixelRatio || 1, coarse ? 1.15 : 1.5);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.quality.pixelRatio);
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
@@ -340,8 +494,8 @@ export class Game {
     this.time += dt;
     this.input.updateTilt(dt);
     this._hotkeys();
-    const sim = this.mode === 'fly' && !this.paused && !this.mapOpen && !this.terminalOpen && !this.helpOpen && !this.victoryOpen && !this.evaActive;
-    const decay = this.mode === 'fly' && !this.paused && !this.helpOpen && !this.victoryOpen;
+    const sim = this.mode === 'fly' && !this.paused && !this.mapOpen && !this.terminalOpen && !this.helpOpen && !this.howtoOpen && !this.victoryOpen && !this.evaActive;
+    const decay = this.mode === 'fly' && !this.paused && !this.helpOpen && !this.howtoOpen && !this.victoryOpen;
     if (this.mode === 'fly' && !this.paused) this.missionTime += dt;
     if (this.touchHintOn) {
       this.touchHintFade -= dt;
@@ -386,6 +540,10 @@ export class Game {
       this.shake = Math.min(this.combatMode ? 0.16 : 1.2, this.shake + (this.combatMode ? 0.06 : 0.45));
       this.audio.explosion();
     }
+    if (sim && this.ship.engine > 0.45) {
+      const back = this.ship.group.position;
+      this.fx.engineTrail(back.x, back.y - 0.1, back.z, this.ship.velocity.x, this.ship.velocity.z, this.ship.engine);
+    }
     if ((sim || this.mode === 'fly') && flight.agl < 16 && (this.ship.engine > 0.22 || this.ship.hoverLock || this.ship.landed)) {
       this.fx.dust(
         this.ship.group.position.x,
@@ -424,6 +582,7 @@ export class Game {
     }
     this.hud.syncChrome(this);
     if (this.mode !== 'boot') this.hud.update(this);
+    if (this.gradePass) this.gradePass.uniforms.uTime.value = this.time;
     this.composer.render();
     this.glCheck -= dt;
     if (this.glCheck <= 0) {
@@ -438,12 +597,13 @@ export class Game {
   _hotkeys() {
     const pressed = this.input.pressed;
     const touch = this.input.touchPressed;
-    if (pressed.has('KeyP')) this.paused = !this.paused;
+    if (pressed.has('KeyP')) this.togglePause();
     if (pressed.has('KeyH') || pressed.has('F1')) this.helpOpen = !this.helpOpen;
     if (pressed.has('Escape')) {
       if (this.helpOpen) this.helpOpen = false;
       else if (this.terminalOpen) this.terminalOpen = false;
       else if (this.mapOpen) this.mapOpen = false;
+      else if (this.howtoOpen) this.closeHowto(true);
       else if (this.paused) this.paused = false;
     }
     if (this.terminalOpen && (pressed.has('Enter') || pressed.has('Space'))) this.launchFromPad();
@@ -1451,6 +1611,7 @@ export class Game {
     if (worst) this.hud.radio(`PRIORITY — ${worst.name} — ${this.needText(worst)}`);
     this.hud.toast('HOVER LOCK ON');
     this._showTouchHint();
+    this._maybeShowHowto();
     this.saveGame();
   }
 
@@ -1686,6 +1847,7 @@ export class Game {
     const blurb = document.getElementById('diff-blurb');
     if (blurb) blurb.textContent = this.difficulty.blurb;
     this.hud.syncChrome(this);
+    this._refreshQualityButtons();
   }
 
   api() {
@@ -1813,6 +1975,10 @@ export class Game {
         tractorLatch: game.input.tractorLatch,
         tiltOn: game.input.tiltOn,
         mapOpen: game.mapOpen,
+        paused: game.paused,
+        howtoOpen: game.howtoOpen,
+        quality: game.quality.id,
+        qualityPref: game.qualityPref,
         touchUi: document.body.classList.contains('touch-ui'),
         audioMuted: game.audio.muted,
         audioMode: game.audio.mode,

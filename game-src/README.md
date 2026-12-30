@@ -7,6 +7,13 @@ npm install
 npm run dev
 ```
 
+Smoke tests:
+
+```bash
+npx playwright install chromium
+npm test
+```
+
 Production build:
 
 ```bash

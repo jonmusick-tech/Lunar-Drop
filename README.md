@@ -27,6 +27,8 @@ Vite is configured with `base: './'`, so a rebuilt `dist/` can be copied to the 
 ## Flight
 
 - Choose **EASY** (default), **STANDARD**, or **VETERAN** on the launch screen
+- First launch shows a short skippable **HOW TO FLY** briefing
+- **GFX** cycles AUTO / LOW / MED / HIGH / ULTRA. AUTO picks a tier for the device so phones stay near 60fps
 - `WASD` thrust and strafe, mouse or arrows to steer
 - `Space` afterburner and climb, `Shift` descend
 - Easy Mode auto-levels and hovers when you release the stick
@@ -37,4 +39,4 @@ Vite is configured with `base: './'`, so a rebuilt `dist/` can be copied to the 
 
 **ICE Crystals** are rare exotic mission/power cores from surface wrecks. **Water** is bulk colony life-support. They are different cargo. **Genesis Crystals** permanently stabilize a colony. Install one at each of the 8 domes to complete Lunar Rescue.
 
-Phones show a left **MOVE** stick, right-side drag to steer, a compact **FIRE / TRACTOR / CLIMB / DESCEND** cluster, numbered weapons `1`–`4` along the edge, and **COMBAT / CAM / MAP / TILT / TOUCH / AUDIO / ?** in the top-right strip. **AUDIO** cycles MUSIC + SFX, SFX only, and fully muted. **TRACTOR** pulses when a wreck is in range; hold or tap it to pull salvage. **TILT** is optional accelerometer steering and starts off. Land on a glowing pad to trade, deliver relief, and buy shipyard upgrades. The score is an original dynamic orchestral cue that shifts from menu overture to lunar patrol, combat, and docked colony themes.
+Phones show a left **MOVE** stick, right-side drag to steer, a compact **FIRE / TRACTOR / CLIMB / DESCEND** cluster, numbered weapons `1`–`4` along the edge, and **COMBAT / CAM / MAP / TILT / TOUCH / PAUSE / GFX / AUDIO / ?** in the top-right strip. **AUDIO** cycles MUSIC + SFX, SFX only, and fully muted. **TRACTOR** pulses when a wreck is in range; hold or tap it to pull salvage. **TILT** is optional accelerometer steering and starts off. Land on a glowing pad to trade, deliver relief, and buy shipyard upgrades. The score is an original dynamic orchestral cue that shifts from menu overture to lunar patrol, combat, and docked colony themes.

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-const MAX = 760;
+const MAX = 1100;
 
 function flashTexture() {
   const c = document.createElement('canvas');
@@ -52,7 +52,7 @@ export class FX {
           vColor = color;
           vAlpha = aAlpha;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize * clamp(260.0 / -mv.z, 0.0, 11.0);
+          gl_PointSize = aSize * clamp(280.0 / -mv.z, 0.0, 16.0);
           gl_Position = projectionMatrix * mv;
         }
       `,
@@ -63,8 +63,9 @@ export class FX {
           vec2 p = gl_PointCoord - 0.5;
           float d = length(p);
           if (d > 0.5) discard;
-          float a = smoothstep(0.5, 0.05, d) * vAlpha;
-          gl_FragColor = vec4(vColor, a);
+          float core = smoothstep(0.5, 0.0, d);
+          float a = core * core * vAlpha;
+          gl_FragColor = vec4(vColor * (0.75 + core * 0.7), a);
         }
       `,
     });
@@ -73,9 +74,11 @@ export class FX {
     this.points.renderOrder = 3;
     scene.add(this.points);
 
+    this.budget = MAX;
+    this.dustCap = 16;
     this.tex = flashTexture();
     this.flashes = [];
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 12; i++) {
       const material = new THREE.SpriteMaterial({
         map: this.tex,
         blending: THREE.AdditiveBlending,
@@ -90,7 +93,7 @@ export class FX {
       this.flashes.push({ sprite, material, life: 0, max: 1, scale: 8 });
     }
     this.lights = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6; i++) {
       const light = new THREE.PointLight(0xffb080, 0, 38, 2);
       light.visible = false;
       scene.add(light);
@@ -98,9 +101,14 @@ export class FX {
     }
   }
 
+  setBudget(n, dustCap) {
+    this.budget = Math.max(120, Math.min(MAX, n || MAX));
+    this.dustCap = dustCap || 16;
+  }
+
   spawn(x, y, z, vx, vy, vz, life, size, r, g, b) {
     const p = this.parts[this.cursor];
-    this.cursor = (this.cursor + 1) % MAX;
+    this.cursor = (this.cursor + 1) % this.budget;
     p.alive = true;
     p.x = x;
     p.y = y;
@@ -134,7 +142,7 @@ export class FX {
   }
 
   dust(x, y, z, vx, vz, amount) {
-    const n = Math.min(16, 4 + (amount * 8) | 0);
+    const n = Math.min(this.dustCap, 4 + (amount * 8) | 0);
     for (let i = 0; i < n; i++) {
       this.spawn(
         x + (Math.random() - 0.5) * 5.4,
@@ -150,8 +158,25 @@ export class FX {
     }
   }
 
+  engineTrail(x, y, z, vx, vz, amount) {
+    const n = Math.min(6, 2 + (amount * 3) | 0);
+    for (let i = 0; i < n; i++) {
+      this.spawn(
+        x + (Math.random() - 0.5) * 0.6,
+        y + (Math.random() - 0.5) * 0.3,
+        z + (Math.random() - 0.5) * 0.6,
+        vx * 0.1 + (Math.random() - 0.5) * 1.4,
+        (Math.random() - 0.2) * 0.8,
+        vz * 0.1 + (Math.random() - 0.5) * 1.4,
+        0.22 + Math.random() * 0.18,
+        5 + Math.random() * 6,
+        0.45, 1.6, 2.2,
+      );
+    }
+  }
+
   muzzle(pos, dir, color = new THREE.Color(1.6, 2.1, 2.6)) {
-    this.burst(pos, 8, 10, 0.12, 7, color, 0.2);
+    this.burst(pos, 12, 12, 0.14, 8, color, 0.2);
     for (const f of this.flashes) {
       if (f.life > 0) continue;
       f.life = 0.08;

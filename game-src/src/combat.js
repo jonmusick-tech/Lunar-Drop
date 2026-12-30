@@ -8,7 +8,7 @@ function droneMesh() {
     color: 0x4a3030, metalness: 0.72, roughness: 0.34, emissive: 0x3a1010, emissiveIntensity: 0.55,
   });
   const dark = new THREE.MeshStandardMaterial({ color: 0x14181e, metalness: 0.6, roughness: 0.45 });
-  const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 1), hull);
+  const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 2), hull);
   body.castShadow = true;
   const belly = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 10), dark);
   belly.scale.set(1.1, 0.55, 1.2);
@@ -65,7 +65,12 @@ function droneMesh() {
   );
   marker.position.y = 1.7;
   g.add(marker);
-  g.scale.setScalar(1.7);
+  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.9, 6), dark);
+  antenna.position.set(0, 1.15, 0.1);
+  const dish = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6, 0, Math.PI), hull);
+  dish.position.set(0, 1.55, 0.1);
+  g.add(antenna, dish);
+  g.scale.setScalar(1.85);
   g.userData.ring = ring;
   g.userData.rotorA = rotorA;
   g.userData.rotorB = rotorB;

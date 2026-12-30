@@ -52,7 +52,7 @@ export class Input {
   }
 
   _scrollUi(target) {
-    return Boolean(target && target.closest && target.closest('#terminal, #map-screen, #help, #menu, .modal'));
+    return Boolean(target && target.closest && target.closest('#terminal, #map-screen, #help, #menu, #howto, #pause-screen, .modal'));
   }
 
   _controlTarget(target) {

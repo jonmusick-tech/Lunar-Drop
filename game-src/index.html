@@ -48,6 +48,7 @@
         </ul>
         <p class="fine touch-menu-hint">Phone: left stick flies · drag the right side to steer · COMBAT · weapons 1–4 · FIRE · TRACTOR</p>
         <p class="fine">An original lunar rescue sim. Free. No ads. No third-party marks.</p>
+        <button type="button" class="ghost" id="btn-quality">GFX AUTO</button>
         <button type="button" class="ghost" data-mute>AUDIO: MUSIC + SFX</button>
       </div>
     </div>
@@ -112,10 +113,12 @@
         <button type="button" class="hud-btn" id="btn-map" title="Colony map">MAP</button>
         <button type="button" class="hud-btn" id="btn-tilt" title="Tilt steering">TILT</button>
         <button type="button" class="hud-btn" id="btn-touch" title="Toggle touch controls">TOUCH</button>
+        <button type="button" class="hud-btn" id="btn-pause" title="Pause">PAUSE</button>
+        <button type="button" class="hud-btn" id="btn-gfx" title="Graphics quality">GFX</button>
         <button type="button" class="hud-btn" id="btn-help" title="Help">?</button>
         <button type="button" class="hud-btn" id="btn-mute" data-mute title="Audio">AUDIO</button>
       </div>
-      <div id="hint">CLICK TO STEER · 1–4 WEAPONS · V COMBAT · H HELP</div>
+      <div id="hint">WASD MOVE · MOUSE STEER · F FIRE · 1–4 WEAPONS · P PAUSE</div>
       <div id="dmg"></div>
     </div>
 
@@ -194,7 +197,24 @@
       <div class="menu-card slim">
         <p class="eyebrow">FLIGHT HOLD</p>
         <h2>PAUSED</h2>
-        <button type="button" id="btn-resume">RESUME</button>
+        <p id="pause-score" class="meta">HIGH SCORE 000000</p>
+        <div class="menu-actions">
+          <button type="button" id="btn-resume">RESUME</button>
+          <button type="button" id="btn-pause-help">HOW TO FLY</button>
+          <button type="button" id="btn-pause-menu">MENU</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="howto" class="modal" hidden>
+      <div class="menu-card howto-card">
+        <p class="eyebrow">FIRST DROP BRIEFING</p>
+        <h2>HOW TO FLY</h2>
+        <div id="howto-copy" class="howto-copy"></div>
+        <div class="menu-actions">
+          <button type="button" id="btn-howto-go">FLY NOW</button>
+          <button type="button" class="ghost" id="btn-howto-skip">SKIP</button>
+        </div>
       </div>
     </div>
 
